@@ -113,8 +113,9 @@ test("次系統 FMEA：直屬零件與參與的介面上的風險都算；有迴
   const fmea = (layer: string, name: string) => ev.layers.find((l) => l.id === layer)!.objects.find((o) => o.name === name)!.steps.find((s) => s.id === "fmea")!.issues.map((i) => sn(i.id)).filter((x) => x.startsWith("K")).sort();
   const A = fmea("subsystem", "次甲"), B = fmea("subsystem", "次乙"), C = fmea("subsystem", "次丙");
   assert.deepEqual(A, ["K01", "K02", "K03", "K06", "K07", "K08", "K09", "K10", "K13", "K15", "K17"], "K04、K05、K14 只屬於有迴圈的零件自己那一層；K17 同時連到次系統，照樣算；K12 掛在更下層的零件；K11 的介面沒有參與；K13、K15 是原本就算到的");
-  assert.deepEqual(B, ["K10", "K11", "K15", "K16"], "參與介面一和介面三；直屬零件只有葉乙");
-  assert.deepEqual(C, ["K11", "K15"], "介面一沒有參與；介面三有");
+  assert.deepEqual(B, ["K10", "K15", "K16"], "參與介面一；介面三上的 K11 標成系統層，系統迴圈會算，這裡不重複；直屬零件只有葉乙");
+  assert.deepEqual(C, ["K15"], "介面一沒有參與；K11 由系統迴圈算");
+  assert.deepEqual(fmea("system", "整機").filter((k) => k === "K11"), ["K11"], "K11 確實有系統迴圈算到");
   assert.deepEqual(fmea("detailDesign", "組件"), ["K04", "K05", "K06", "K07", "K08", "K09", "K14", "K17"], "K14 只在元件層的迴圈算，K17 兩層都算");
   assert.deepEqual(ev.riskLoops[a.elements.find((e) => e.shortName === "K12")!.id], [], "K12 沒有任何迴圈算到，FMEA 表要提醒");
   assert.ok(layerMembers(f, ctx).subsystem.Risk.map(sn).includes("K12"), "MOD-02 仍照標記列在次系統層");
@@ -186,4 +187,27 @@ test("共用庫裡有組成零件的元件不跑迴圈：掛在它上面的風�
     ${riskText("S01", "component", "SharedX::SharedBox")} ${riskText("S02", "component", "'次'::s1")}`,
   [["shared-x.sysml", "package SharedX { private import JRI::*; part def SharedLeaf :> Component; part def SharedBox :> Component { part b1 : SharedLeaf; } }"]]);
   assert.deepEqual([loops("S01"), loops("S02")], [["次"], ["次"]]);
+});
+
+test("介面上的風險：標記的那一層真的有迴圈算到，次系統才不重複算；介面宣告在套件裡、標成元件層等算不到的，次系統照算", async () => {
+  const { loops } = await riskMap(`
+    part def '葉甲' :> Component; part def '內件' :> Component; part def '組件' :> Component { part c1 : '內件'; }
+    part def '次甲' :> Subsystem { part a1 : '葉甲'; part a2 : '組件'; port <'LINK-1-A'> p1; port <'LINK-4-A'> p4; }
+    part def '次乙' :> Subsystem { port <'LINK-1-B'> p1; port <'LINK-4-B'> p4; }
+    part def '整機' :> System { part sa : '次甲'; part sb : '次乙'; interface <'LINK-1'> '系統介面' : Interface connect sa.p1 to sb.p1; }
+    part top : '整機';
+    interface <'LINK-4'> '套件介面' : Interface connect top.sa.p4 to top.sb.p4;
+    action '剖面' { action <'PH1'> '階段一' : MissionPhase; }
+    ${riskText("E01", "component", "'葉甲'")} ${riskText("E02", "system", "'葉甲'")} ${riskText("E03", "component", "'組件'", "'葉甲'")}
+    ${riskText("E04", "system", "'整機'::'系統介面'")} ${riskText("E05", "component", "'整機'::'系統介面'")} ${riskText("E06", "mission", "'整機'::'系統介面'")}
+    ${riskText("E07", "system", "'套件介面'")} ${riskText("E08", "component", "'套件介面'")} ${riskText("E09", "component", "'組件'", "'套件介面'")}
+    ${riskText("E10", "subsystem", "'套件介面'")} ${riskText("E11", null, "'套件介面'")}
+    ${riskText("E12", "component", "'內件'", "'套件介面'")} ${riskText("E13", "mission", "'剖面'::'階段一'", "'套件介面'")}`);
+  assert.deepEqual([loops("E01"), loops("E02"), loops("E03")], [["次甲"], ["次甲"], ["次甲", "組件"]], "沒有自己迴圈的直屬零件不看標記");
+  assert.deepEqual(loops("E04"), ["整機"], "系統迴圈算得到，次系統不重複");
+  assert.deepEqual([loops("E05"), loops("E06")], [["整機", "次甲", "次乙"], ["整機", "次甲", "次乙"]], "標成元件層或任務層，但那一層算不到，次系統照算");
+  assert.deepEqual([loops("E07"), loops("E08")], [["次甲", "次乙"], ["次甲", "次乙"]], "介面宣告在套件裡：系統層、元件層都算不到，次系統照算");
+  assert.deepEqual(loops("E09"), ["組件"], "元件迴圈算得到，次系統不重複");
+  assert.deepEqual([loops("E10"), loops("E11")], [["次甲", "次乙"], ["次甲", "次乙"]], "標成次系統層或沒標層級");
+  assert.deepEqual([loops("E12"), loops("E13")], [["組件"], ["任務"]], "判斷會用新增的元件、任務規則實際算");
 });

@@ -252,6 +252,8 @@ interface Helpers {
   inn: (e: Element, kinds: string[], cats?: string[]) => Element[];
   linked: (e: Element, ids: Set<string>) => boolean;
   f: Framework;
+  /** objectRisks 的快取：層|對象 */
+  risks: Map<string, Element[]>;
   /** 模型頁的歸屬（用到才建） */
   model: () => Model;
 }
@@ -265,7 +267,7 @@ function helpers(f: Framework, ctx: FwContext): Helpers {
   const inn = (e: Element, kinds: string[], cats?: string[]) => a.relations.filter((r) => r.to === e.id && kinds.includes(r.kind)).map((r) => byId.get(r.from)).filter((x): x is Element => !!x && (!cats || cats.includes(x.category ?? "")));
   const linked = (e: Element, ids: Set<string>) => a.relations.some((r) => (r.from === e.id && ids.has(r.to)) || (r.to === e.id && ids.has(r.from)));
   let model: Model | null = null;
-  return { f, model: () => (model ??= buildModel({ project: { gates: [] }, analysis: a } as never)), a, ctx, of, byId, name: (e) => (e.shortName ? `${e.shortName} ${e.name}` : e.name), out, inn, linked };
+  return { f, risks: new Map(), model: () => (model ??= buildModel({ project: { gates: [] }, analysis: a } as never)), a, ctx, of, byId, name: (e) => (e.shortName ? `${e.shortName} ${e.name}` : e.name), out, inn, linked };
 }
 
 /** 對象本身＋型別是它的零件（usage）＋放在它裡面的元素：判斷「跟這個對象有關」用。 */
@@ -321,17 +323,26 @@ function extraRisks(h: Helpers, s: Scope): Set<string> {
  * 次系統的 FMEA 另外要算的風險（Mars 2026-11-30）：
  * - 掛在直屬零件上的。零件有自己的設計迴圈時，它那一層的風險在它自己的迴圈算，這裡只算標成次系統層的；
  *   沒有標層級、又只連到這種零件的風險，照連結屬於零件那一層。
- * - 掛在這個次系統是其中一端的介面上的。兩端看連接埠短名 <介面編號>-A／-B，和 N² 表、模型頁相同。
+ *   沒有自己迴圈的直屬零件不看層級標記，次系統都算。
+ * - 掛在這個次系統是其中一端的介面上的。標成別層、而且那一層真的有迴圈算到時，次系統才不重複算。兩端看連接埠短名 <介面編號>-A／-B，和 N² 表、模型頁相同。
  */
 function subsystemRisks(h: Helpers, obj: Element): Set<string> {
-  const { leaf: any, looped: tagged } = directParts(h, obj);
+  const { leaf, looped } = directParts(h, obj), ifs = new Set<string>();
   const ports = new Set(h.a.elements.filter((e) => e.kind === "PortUsage" && e.owner === obj.id && e.shortName).map((e) => e.shortName));
-  for (const e of h.a.elements) if (e.kind === "InterfaceUsage" && e.shortName && (ports.has(`${e.shortName}-A`) || ports.has(`${e.shortName}-B`))) any.add(e.id);
-  return new Set(h.of("Risk").filter((r) => h.linked(r, any) || (tagOf(r) === LAYER_TAG.Subsystem && h.linked(r, tagged))).map((r) => r.id));
+  for (const e of h.a.elements) if (e.kind === "InterfaceUsage" && e.shortName && (ports.has(`${e.shortName}-A`) || ports.has(`${e.shortName}-B`))) ifs.add(e.id);
+  return new Set(h.of("Risk").filter((r) => h.linked(r, leaf) || (tagOf(r) === LAYER_TAG.Subsystem && h.linked(r, looped))
+    || (h.linked(r, ifs) && !countedAtOwnLayer(h, r))).map((r) => r.id));
 }
 
 /** 本層這個對象的 FMEA 列：追溯到對象（或它的零件）、它的需求、它的設計方案與候選、分配給它的功能；另外加 subsystemRisks（次系統）、extraRisks（元件、任務）；沒有任何連結的風險看 #layer 標記。 */
 function objectRisks(h: Helpers, s: Scope): Element[] {
+  const key = `${s.layer.id}|${s.object?.id ?? ""}`, had = h.risks.get(key); // 同一次評估裡，同一個迴圈的結果不變
+  if (had) return had;
+  const out = findObjectRisks(h, s);
+  h.risks.set(key, out);
+  return out;
+}
+function findObjectRisks(h: Helpers, s: Scope): Element[] {
   const tag = LAYER_TAG[s.layer.subject];
   const ids = s.object ? objectIds(h, s.object) : new Set<string>();
   for (const r of s.reqs) ids.add(r.id);
@@ -344,6 +355,12 @@ function objectRisks(h: Helpers, s: Scope): Element[] {
     && e.typeIds.some((t) => { const d = h.byId.get(t); return !!d && hasOwnLoop(h, d); })).map((e) => e.id) : []);
   const rest = new Set([...ids].filter((id) => !looped.has(id)));
   return h.of("Risk").filter((r) => h.linked(r, tagOf(r) === LAYER_TAG.Component ? rest : ids) || more.has(r.id) || (loose(r) && tagOf(r) === tag));
+}
+
+/** 標成次系統以外的層，而且那一層真的有迴圈算到：用那一層的完整規則實際算，不是只看標記。次系統以外的迴圈不會再呼叫這裡，所以不會繞圈。 */
+function countedAtOwnLayer(h: Helpers, r: Element): boolean {
+  const tag = tagOf(r);
+  return !!tag && tag !== LAYER_TAG.Subsystem && fmeaLoops(h).some((s) => LAYER_TAG[s.layer.subject] === tag && objectRisks(h, s).some((x) => x.id === r.id));
 }
 
 /** 會做本層 FMEA 的迴圈，每個對象一個 */
