@@ -116,7 +116,74 @@ test("次系統 FMEA：直屬零件與參與的介面上的風險都算；有迴
   assert.deepEqual(B, ["K10", "K11", "K15", "K16"], "參與介面一和介面三；直屬零件只有葉乙");
   assert.deepEqual(C, ["K11", "K15"], "介面一沒有參與；介面三有");
   assert.deepEqual(fmea("detailDesign", "組件"), ["K04", "K05", "K06", "K07", "K08", "K09", "K14", "K17"], "K14 只在元件層的迴圈算，K17 兩層都算");
+  assert.deepEqual(ev.riskLoops[a.elements.find((e) => e.shortName === "K12")!.id], [], "K12 沒有任何迴圈算到，FMEA 表要提醒");
+  assert.ok(layerMembers(f, ctx).subsystem.Risk.map(sn).includes("K12"), "MOD-02 仍照標記列在次系統層");
   const members = layerMembers(f, ctx).subsystem.Risk.map(sn);
   for (const k of [...A, ...B, ...C]) assert.ok(members.includes(k), `${k} 在 FMEA 裡，也要在分層歸屬裡`);
   assert.ok(!members.includes("K04") && !members.includes("K05") && !members.includes("K14"), "只屬於元件那一層的風險不會歸到次系統層");
+});
+
+/** 合成模型：回傳每條風險由哪些迴圈算到，以及歸在哪些層（MOD-02） */
+async function riskMap(body: string, shared: [string, string][] = []) {
+  const fs = await import("node:fs"), path = await import("node:path");
+  const { analyze } = await import("./engine.ts");
+  const { defaultSettings, evaluateFramework, layerMembers } = await import("./framework.ts");
+  const lib = fs.readFileSync(path.join(import.meta.dirname, "..", "library", "JRI.sysml"), "utf8");
+  const a = await analyze([["JRI.sysml", lib], ...shared, ["model.sysml", `package Project { private import JRI::*; ${body} }`]], shared.map(([n]) => n));
+  assert.ok(a.ok, JSON.stringify(a.diagnostics.slice(0, 3)));
+  const f = fresh(), settings = defaultSettings(f), approval = { ok: true, detail: "", source: "branches" as const };
+  const ev = evaluateFramework(f, { a, settings, docs: 0, approval }), members = layerMembers(f, { a, settings, docs: 0, approval });
+  const risk = (sn: string) => a.elements.find((e) => e.shortName === sn && e.category === "Risk")!;
+  // 提醒用的 riskLoops 要和迴圈實際檢查的一樣：一次只留一條風險沒填分數，看哪些迴圈的「本層 FMEA」列出它
+  for (const r of a.elements.filter((e) => e.category === "Risk" && /Usage$/.test(e.kind))) {
+    const one = a.elements.map((e) => (e.category === "Risk" ? { ...e, attrs: { ...e.attrs, severity: e.id === r.id ? "" : "1", likelihood: e.id === r.id ? "" : "1" } } : e));
+    const listed = evaluateFramework(f, { a: { ...a, elements: one }, settings, docs: 0, approval }).layers
+      .flatMap((l) => l.objects.filter((o) => o.steps.find((x) => x.id === "fmea")?.issues.some((i) => i.id === r.id)).map((o) => `${l.id}/${o.name}`));
+    assert.deepEqual(listed, ev.riskLoops[r.id].map((x) => `${x.layer}/${x.name}`), `${r.shortName} 的提醒和迴圈檢查一致`);
+    for (const x of ev.riskLoops[r.id]) assert.ok(members[x.layer].Risk.includes(r.id), `${r.shortName} 有迴圈算到的層，MOD-02 也要有`);
+  }
+  return {
+    ev, a,
+    loops: (sn: string) => ev.riskLoops[risk(sn).id].map((x) => x.name),
+    layers: (sn: string) => Object.entries(members).filter(([, m]) => m.Risk?.includes(risk(sn).id)).map(([k]) => k),
+  };
+}
+const riskText = (id: string, layer: string | null, ...to: string[]) => `item <'${id}'> '風險${id}' : Risk { ${layer ? `@LayerTag { layer = "${layer}"; }` : ""} }\n` + to.map((t) => `#trace dependency from '風險${id}' to ${t};`).join("\n");
+
+test("元件迴圈：算直屬零件定義上標成元件層或沒標的風險；標成其他層的不算；有自己迴圈的直屬零件由它自己算", async () => {
+  const { ev, a, loops, layers } = await riskMap(`
+    part def '葉' :> Component { port pl; } part def '底' :> Component;
+    part def '內組' :> Component { part i1 : '底'; }
+    part def '外組' :> Component { part o1 : '葉'; part o2 : '內組'; }
+    part def '次' :> Subsystem { part s1 : '外組'; } part def '整' :> System { part x1 : '次'; }
+    ${riskText("C01", "component", "'葉'")} ${riskText("C02", null, "'葉'::pl")} ${riskText("C03", "subsystem", "'葉'")} ${riskText("C04", "system", "'葉'")}
+    ${riskText("C05", "component", "'內組'")} ${riskText("C06", null, "'內組'")} ${riskText("C07", "component", "'底'")} ${riskText("C08", "subsystem", "'葉'", "'外組'")}`);
+  assert.deepEqual([loops("C01"), loops("C02")], [["外組"], ["外組"]], "標成元件層、沒標層級");
+  assert.deepEqual([loops("C03"), loops("C04")], [[], []], "標成其他層、只掛在這個零件上：沒有迴圈算到，要提醒（K12 那類）");
+  assert.deepEqual([layers("C03"), layers("C04")], [["subsystem"], ["system"]], "MOD-02 仍照標記列出");
+  assert.deepEqual([loops("C05"), loops("C06")], [["內組"], ["內組"]], "有自己迴圈的直屬零件由它自己算，上一層不重複");
+  assert.deepEqual(loops("C07"), ["內組"], "只算直屬零件，不往下兩層");
+  assert.deepEqual(loops("C08"), ["次", "外組"], "原本就算到的連結不看標記（次系統層的風險掛在有迴圈的零件上，兩層都算）");
+  // 只提醒，不擋：拿掉沒有迴圈算到的風險，進度一樣
+  const { defaultSettings, evaluateFramework } = await import("./framework.ts"), f = fresh();
+  const without = evaluateFramework(f, { a: { ...a, elements: a.elements.filter((e) => e.shortName !== "C03") }, settings: defaultSettings(f), docs: 0, approval: { ok: true, detail: "", source: "branches" } });
+  const steps = (x: typeof ev) => x.layers.map((l) => [l.passed, l.objects.map((o) => o.steps.map((q) => q.state))]);
+  assert.deepEqual(steps(ev), steps(without));
+});
+
+test("任務迴圈：算任務階段上標成任務層或沒標的風險；標成其他層的不算", async () => {
+  const { loops, layers } = await riskMap(`
+    action '剖面' { action <'PH1'> '階段一' : MissionPhase; }
+    ${riskText("M01", "mission", "'剖面'::'階段一'")} ${riskText("M02", null, "'剖面'::'階段一'")} ${riskText("M03", "system", "'剖面'::'階段一'")}`);
+  assert.deepEqual([loops("M01"), loops("M02"), loops("M03")], [["任務"], ["任務"], []]);
+  assert.ok(layers("M01").includes("missionProfile") && layers("M02").includes("missionProfile"));
+  assert.deepEqual(layers("M03"), ["system"], "沒有迴圈算到的，MOD-02 仍照標記列出");
+});
+
+test("共用庫裡有組成零件的元件不跑迴圈：掛在它上面的風險由次系統算，不能漏掉", async () => {
+  const { loops } = await riskMap(`private import SharedX::*;
+    part def '次' :> Subsystem { part s1 : SharedBox; } part def '整' :> System { part x1 : '次'; }
+    ${riskText("S01", "component", "SharedX::SharedBox")} ${riskText("S02", "component", "'次'::s1")}`,
+  [["shared-x.sysml", "package SharedX { private import JRI::*; part def SharedLeaf :> Component; part def SharedBox :> Component { part b1 : SharedLeaf; } }"]]);
+  assert.deepEqual([loops("S01"), loops("S02")], [["次"], ["次"]]);
 });

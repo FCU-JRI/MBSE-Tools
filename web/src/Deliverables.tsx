@@ -10,6 +10,7 @@ import type { Col } from "./pages/tables/DataTable.tsx";
 import { LAYERS, layerOf } from "./pages/tables/layers.ts";
 import { VERDICT_TEXT, verdictLookup } from "./verdict.ts";
 import { VerdictTag } from "./VerdictTag.tsx";
+import { fwOf } from "./Process.tsx";
 
 const bookOf = (v: View) => ({ id: v.project.id, ok: v.analysis.ok });
 
@@ -73,6 +74,10 @@ export function Fmea({ view, selectedId, onSelect }: Props) {
   const after = (e: Element) => n(e, "residualSeverity") * n(e, "residualLikelihood");
   const layerById = new Map(risks.map((e) => [e.id, layerOf(e, view.analysis)]));
   const layerZh = (e: Element) => LAYERS.find(([id]) => id === layerById.get(e.id)?.layer)?.[1] ?? "未分層";
+  // 每條風險由哪些設計迴圈算到（伺服器的 riskLoops，和迴圈檢查同一份結果）
+  const loops = fwOf(view)?.riskLoops;
+  const uncounted = (e: Element) => loops?.[e.id]?.length === 0;
+  const loopsZh = (e: Element) => (loops?.[e.id] ?? []).map((x) => x.name).join("、");
   const sorted = [...risks].sort((x, y) => score(y) - score(x));
   const pre = useCallback((e: Element) => !pick || pick.includes(e.id), [pick]);
   const tag = (v: number) => (v >= 15 ? <span className="tag danger">{v}</span> : v >= 8 ? <span className="tag warn">{v}</span> : v > 0 ? <span className="tag">{v}</span> : <span className="faint">—</span>);
@@ -83,6 +88,8 @@ export function Fmea({ view, selectedId, onSelect }: Props) {
   const cols: Col<Element>[] = [
     { key: "id", title: "編號", text: (e) => e.shortName ?? "", cls: "id" },
     { key: "layer", title: "層級", text: layerZh, render: (e) => <span title={layerById.get(e.id)?.how ? `由${layerById.get(e.id)?.how}推出` : "沒有標記也沒連到元素"}>{layerZh(e)}</span> },
+    { key: "loops", title: "算到的迴圈", text: (e) => (!loops?.[e.id] ? "" : uncounted(e) ? "沒有迴圈算到" : loopsZh(e)),
+      render: (e) => (!loops?.[e.id] ? <span className="faint">—</span> : uncounted(e) ? <span className="tag warn" title="沒有任何設計迴圈的本層 FMEA 會算到這條風險。只是提醒，不擋進度；請檢查它連到的元素和層級標記。">沒有迴圈算到</span> : <>{loopsZh(e)}</>) },
     { key: "mode", title: "失效模式", text: (e) => e.attrs.failureMode || e.name },
     { key: "effect", title: "影響", text: (e) => e.attrs.effect ?? "" },
     { key: "cause", title: "原因", text: (e) => e.attrs.cause ?? "" },
@@ -122,7 +129,7 @@ export function Fmea({ view, selectedId, onSelect }: Props) {
       filters={[{ id: "layer", label: "層級", options: [...LAYERS.map(([id, zh]): [string, string] => [id, `${zh}（${risks.filter((e) => layerById.get(e.id)?.layer === id).length}）`]), ["none", `未分層（${risks.filter((e) => !layerById.get(e.id)?.layer).length}）`]], test: (e, v) => (layerById.get(e.id)?.layer || "none") === v }]}
       chips={[
         { id: "high", label: "高（15 以上）", test: (e) => score(e) >= 15 }, { id: "mid", label: "中（8–14）", test: (e) => score(e) >= 8 && score(e) < 15 },
-        { id: "noMit", label: "缺緩解", test: (e) => !e.attrs.mitigation }, { id: "open", label: "未結", test: (e) => (e.attrs.status || "開啟") !== "已結" },
+        { id: "noLoop", label: "沒有迴圈算到", test: uncounted }, { id: "noMit", label: "缺緩解", test: (e) => !e.attrs.mitigation }, { id: "open", label: "未結", test: (e) => (e.attrs.status || "開啟") !== "已結" },
       ]}
       empty="還沒有風險。到模型頁左欄「風險與安全」新增。" />
   );

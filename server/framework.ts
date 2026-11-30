@@ -222,10 +222,14 @@ export interface Approval { ok: boolean; detail: string; source: "branches" }
 export interface RationaleGap { id: string; name: string; category: string; missing: ("why" | "judge")[]; text: string }
 /** 喊卡中的設計決策（releaseStatus = "hold"，Mars 2026-11-27 決定只警告）：下一層照常可寫，但顯示這則警告；不擋迴圈、卡點與節點檢查。 */
 export interface HoldDecision { id: string; name: string; reason: string; text: string }
+/** 算到某條風險的一個迴圈 */
+export interface RiskLoop { layer: string; layerZh: string; id: string | null; name: string }
 export interface FrameworkEval {
   name: string; version: number; settings: FwSettings; layers: LayerResult[];
   twoSources: TwoSourcesIssue[]; holdPoints: HoldPoint[]; approval: Approval; problems: string[];
   rationaleGaps: RationaleGap[]; holdDecisions: HoldDecision[];
+  /** 每條風險由哪些迴圈的「本層 FMEA」算到；空陣列＝沒有迴圈算到（FMEA 表只提醒，不擋進度） */
+  riskLoops: Record<string, RiskLoop[]>;
 }
 export interface FwContext { a: Analysis; settings: FwSettings; docs: number; approval: Approval; catZh?: (id: string) => string }
 
@@ -247,11 +251,12 @@ interface Helpers {
   out: (e: Element, kinds: string[], cats?: string[]) => Element[];
   inn: (e: Element, kinds: string[], cats?: string[]) => Element[];
   linked: (e: Element, ids: Set<string>) => boolean;
+  f: Framework;
   /** 模型頁的歸屬（用到才建） */
   model: () => Model;
 }
 
-function helpers(ctx: FwContext): Helpers {
+function helpers(f: Framework, ctx: FwContext): Helpers {
   const a = ctx.a;
   const byId = new Map(a.elements.map((e) => [e.id, e]));
   const of = (...cats: string[]) => a.elements.filter((e) => e.category !== null && cats.includes(e.category) && e.kind !== "ReferenceUsage" && !e.shared
@@ -260,7 +265,7 @@ function helpers(ctx: FwContext): Helpers {
   const inn = (e: Element, kinds: string[], cats?: string[]) => a.relations.filter((r) => r.to === e.id && kinds.includes(r.kind)).map((r) => byId.get(r.from)).filter((x): x is Element => !!x && (!cats || cats.includes(x.category ?? "")));
   const linked = (e: Element, ids: Set<string>) => a.relations.some((r) => (r.from === e.id && ids.has(r.to)) || (r.to === e.id && ids.has(r.from)));
   let model: Model | null = null;
-  return { model: () => (model ??= buildModel({ project: { gates: [] }, analysis: a } as never)), a, ctx, of, byId, name: (e) => (e.shortName ? `${e.shortName} ${e.name}` : e.name), out, inn, linked };
+  return { f, model: () => (model ??= buildModel({ project: { gates: [] }, analysis: a } as never)), a, ctx, of, byId, name: (e) => (e.shortName ? `${e.shortName} ${e.name}` : e.name), out, inn, linked };
 }
 
 /** 對象本身＋型別是它的零件（usage）＋放在它裡面的元素：判斷「跟這個對象有關」用。 */
@@ -285,6 +290,33 @@ const hasParts = (h: Helpers, e: Element) => h.a.elements.some((x) => x.owner ==
 /** 這個零件定義有自己的設計迴圈（和 objectsOf 的對象一致；共用庫的零件不是對象，沒有迴圈） */
 const hasOwnLoop = (h: Helpers, e: Element) => e.kind === "PartDefinition" && !e.shared && (e.category === "System" || e.category === "Subsystem" || (e.category === "Component" && hasParts(h, e)));
 
+/** 風險的層級標記（@LayerTag），沒標是空字串 */
+const tagOf = (r: Element) => (r.attrs.layer ?? "").trim();
+
+/** 直屬零件的定義（連同定義裡的連接埠、屬性等），分成沒有自己迴圈的和有自己迴圈的 */
+function directParts(h: Helpers, obj: Element): { leaf: Set<string>; looped: Set<string> } {
+  const leaf = new Set<string>(), looped = new Set<string>();
+  for (const id of new Set(h.a.elements.filter((e) => e.owner === obj.id && e.kind === "PartUsage").flatMap((e) => e.typeIds))) {
+    const part = h.byId.get(id);
+    if (!part || part.kind !== "PartDefinition" || part.id === obj.id) continue;
+    const ids = hasOwnLoop(h, part) ? looped : leaf;
+    ids.add(part.id);
+    for (const e of h.a.elements) if (e.owner === part.id && e.kind !== "PartUsage") ids.add(e.id);
+  }
+  return { leaf, looped };
+}
+
+/**
+ * 元件與任務迴圈另外要算的風險（Mars 2026-11-30）。只算標成該層或沒標層級的：
+ * - 元件：掛在沒有自己迴圈的直屬零件定義上（有自己迴圈的由它自己算）。
+ * - 任務：掛在任務階段上。
+ */
+function extraRisks(h: Helpers, s: Scope): Set<string> {
+  const ids = s.layer.subject === "Component" && s.object ? directParts(h, s.object).leaf
+    : s.layer.subject === "mission" ? new Set(h.of("MissionPhase").map((e) => e.id)) : null;
+  return new Set(ids ? h.of("Risk").filter((r) => ["", LAYER_TAG[s.layer.subject]].includes(tagOf(r)) && h.linked(r, ids)).map((r) => r.id) : []);
+}
+
 /**
  * 次系統的 FMEA 另外要算的風險（Mars 2026-11-30）：
  * - 掛在直屬零件上的。零件有自己的設計迴圈時，它那一層的風險在它自己的迴圈算，這裡只算標成次系統層的；
@@ -292,21 +324,13 @@ const hasOwnLoop = (h: Helpers, e: Element) => e.kind === "PartDefinition" && !e
  * - 掛在這個次系統是其中一端的介面上的。兩端看連接埠短名 <介面編號>-A／-B，和 N² 表、模型頁相同。
  */
 function subsystemRisks(h: Helpers, obj: Element): Set<string> {
-  const any = new Set<string>(), tagged = new Set<string>();
-  const defs = new Set(h.a.elements.filter((e) => e.owner === obj.id && e.kind === "PartUsage").flatMap((e) => e.typeIds));
-  for (const id of defs) {
-    const part = h.byId.get(id);
-    if (!part || part.kind !== "PartDefinition" || part.id === obj.id) continue;
-    const ids = hasOwnLoop(h, part) ? tagged : any;
-    ids.add(part.id);
-    for (const e of h.a.elements) if (e.owner === part.id && e.kind !== "PartUsage") ids.add(e.id);
-  }
+  const { leaf: any, looped: tagged } = directParts(h, obj);
   const ports = new Set(h.a.elements.filter((e) => e.kind === "PortUsage" && e.owner === obj.id && e.shortName).map((e) => e.shortName));
   for (const e of h.a.elements) if (e.kind === "InterfaceUsage" && e.shortName && (ports.has(`${e.shortName}-A`) || ports.has(`${e.shortName}-B`))) any.add(e.id);
-  return new Set(h.of("Risk").filter((r) => h.linked(r, any) || (r.attrs.layer === LAYER_TAG.Subsystem && h.linked(r, tagged))).map((r) => r.id));
+  return new Set(h.of("Risk").filter((r) => h.linked(r, any) || (tagOf(r) === LAYER_TAG.Subsystem && h.linked(r, tagged))).map((r) => r.id));
 }
 
-/** 本層這個對象的 FMEA 列：追溯到對象（或它的零件）、它的需求、它的設計方案與候選、分配給它的功能；次系統另外加 subsystemRisks；沒有任何連結的風險看 #layer 標記。 */
+/** 本層這個對象的 FMEA 列：追溯到對象（或它的零件）、它的需求、它的設計方案與候選、分配給它的功能；另外加 subsystemRisks（次系統）、extraRisks（元件、任務）；沒有任何連結的風險看 #layer 標記。 */
 function objectRisks(h: Helpers, s: Scope): Element[] {
   const tag = LAYER_TAG[s.layer.subject];
   const ids = s.object ? objectIds(h, s.object) : new Set<string>();
@@ -314,12 +338,29 @@ function objectRisks(h: Helpers, s: Scope): Element[] {
   for (const alt of objectAlternatives(h, s)) { ids.add(alt.id); for (const v of variantsOf(h, alt)) ids.add(v.id); }
   for (const fn of h.of("Function")) if (h.out(fn, ["allocate"]).some((t) => ids.has(t.id))) ids.add(fn.id);
   const loose = (r: Element) => !h.a.relations.some((x) => x.from === r.id || x.to === r.id);
-  const more = s.object && s.layer.subject === "Subsystem" ? subsystemRisks(h, s.object) : new Set<string>();
+  const more = s.object && s.layer.subject === "Subsystem" ? subsystemRisks(h, s.object) : extraRisks(h, s);
   // 標成元件層、掛在零件使用上的風險：零件有自己的迴圈時由那個迴圈算，次系統不重複算（Mars 2026-11-30）；同時連到次系統其他項目的照樣算
   const looped = new Set(s.object && s.layer.subject === "Subsystem" ? h.a.elements.filter((e) => e.owner === s.object!.id && e.kind === "PartUsage"
     && e.typeIds.some((t) => { const d = h.byId.get(t); return !!d && hasOwnLoop(h, d); })).map((e) => e.id) : []);
   const rest = new Set([...ids].filter((id) => !looped.has(id)));
-  return h.of("Risk").filter((r) => h.linked(r, r.attrs.layer === LAYER_TAG.Component ? rest : ids) || more.has(r.id) || (loose(r) && (r.attrs.layer ?? "") === tag));
+  return h.of("Risk").filter((r) => h.linked(r, tagOf(r) === LAYER_TAG.Component ? rest : ids) || more.has(r.id) || (loose(r) && tagOf(r) === tag));
+}
+
+/** 會做本層 FMEA 的迴圈，每個對象一個 */
+function fmeaLoops(h: Helpers): Scope[] {
+  const step = h.f.designLoop.steps.find((x) => x.done?.check === "fmeaCoversLayer");
+  if (!step) return [];
+  return h.f.layers.filter((l) => l.kind === "loop" && l.loopSteps?.includes(step.id)).flatMap((l) => {
+    const objs = objectsOf(h, l);
+    return objs.map((object): Scope => ({ layer: l, step, object, reqs: reqsOf(h, l, object, objs) }));
+  });
+}
+
+/** 每條風險由哪些迴圈算到。迴圈的 FMEA、「沒有迴圈算到」的提醒和分層歸屬（MOD-02）都用 objectRisks 的結果；空的就是沒有迴圈算到。 */
+function riskLoopsOf(h: Helpers): Record<string, RiskLoop[]> {
+  const out: Record<string, RiskLoop[]> = Object.fromEntries(h.of("Risk").map((r) => [r.id, []]));
+  for (const s of fmeaLoops(h)) for (const r of objectRisks(h, s)) out[r.id].push({ layer: s.layer.id, layerZh: s.layer.zh, id: s.object?.id ?? null, name: s.object?.name ?? "任務" });
+  return out;
 }
 
 function objectAlternatives(h: Helpers, s: Scope): Element[] {
@@ -545,7 +586,7 @@ function runLoop(f: Framework, h: Helpers, l: Layer, obj: Element | null, reqs: 
 
 /** 全部重算：每層、每個對象的進度，兩個來源，卡點。 */
 export function evaluateFramework(f: Framework, ctx: FwContext): FrameworkEval {
-  const h = helpers(ctx);
+  const h = helpers(f, ctx);
   const layers: LayerResult[] = [];
   for (const l of f.layers) {
     const objs = l.kind === "loop" ? objectsOf(h, l) : [];
@@ -596,7 +637,7 @@ export function evaluateFramework(f: Framework, ctx: FwContext): FrameworkEval {
         : `第 ${from.order} 層「${from.zh}」的設計迴圈還沒全部走到「是否符合需求＝是」${passed.length ? `（${passed.length}／${from.objects.length} 個走完）` : ""}：${blocking.join("；")}。`,
     });
   }
-  return { name: f.name, version: f.version, settings: ctx.settings, layers, twoSources, holdPoints, approval: ctx.approval, problems: [], rationaleGaps: rationaleGaps(h), holdDecisions: holdDecisions(h) };
+  return { name: f.name, version: f.version, settings: ctx.settings, layers, twoSources, holdPoints, approval: ctx.approval, problems: [], riskLoops: riskLoopsOf(h), rationaleGaps: rationaleGaps(h), holdDecisions: holdDecisions(h) };
 }
 
 /** 元模型類別（server/metamodel.ts 的 CATEGORIES）的元素，缺 why 或 judge 的列出來（只警告）。
@@ -675,25 +716,25 @@ export function layerProduces(f: Framework, l: Layer): string[] {
  * 分層歸屬（MOD-02）：每層產生的類別裡，哪些元素屬於這一層。規則和本層 FMEA（objectRisks）同一套：
  * 只有一層產生的類別全部算該層；好幾層都產生的類別（風險、設計方案、性能量度…），有 @LayerTag 就照標記，
  * 沒有就看是否連到本層的對象（或它的零件）、本層需求、本層設計方案與候選、分配給本層對象的功能。
- * 次系統層的風險再加上每個次系統 FMEA 算到的（直接用 objectRisks），兩邊才會一致；同一條風險可以同時屬於兩層。
+ * 風險再加上這一層的迴圈實際算到的（riskLoopsOf），兩邊才會一致；同一條風險可以同時屬於兩層。
+ * 依標記列在這一層、但沒有迴圈算到的風險照樣保留；要分清楚就看 FrameworkEval.riskLoops。
  */
 export function layerMembers(f: Framework, ctx: FwContext): Record<string, Record<string, string[]>> {
-  const h = helpers(ctx);
+  const h = helpers(f, ctx);
   const made = new Map(f.layers.map((l) => [l.id, layerProduces(f, l)]));
   const owners = new Map<string, number>();
   for (const cats of made.values()) for (const c of cats) owners.set(c, (owners.get(c) ?? 0) + 1);
-  const out: Record<string, Record<string, string[]>> = {};
+  const out: Record<string, Record<string, string[]>> = {}, counted = riskLoopsOf(h);
   for (const l of f.layers) {
     const tag = LAYER_TAG[l.subject];
     const objs = l.kind === "loop" ? objectsOf(h, l) : [];
-    const ids = new Set<string>(), fmea = new Set<string>();
+    const ids = new Set<string>(), fmea = new Set(Object.keys(counted).filter((id) => counted[id].some((x) => x.layer === l.id)));
     for (const o of objs) {
       const reqs = reqsOf(h, l, o, objs);
       const s: Scope = { layer: l, step: f.designLoop.steps[0], object: o, reqs };
       if (o) for (const x of objectIds(h, o)) ids.add(x);
       for (const r of reqs) ids.add(r.id);
       for (const alt of objectAlternatives(h, s)) { ids.add(alt.id); for (const v of variantsOf(h, alt)) ids.add(v.id); }
-      if (l.subject === "Subsystem") for (const r of objectRisks(h, s)) fmea.add(r.id);
     }
     for (const fn of h.of("Function")) if (h.out(fn, ["allocate"]).some((t) => ids.has(t.id))) ids.add(fn.id);
     const members: Record<string, string[]> = {};
