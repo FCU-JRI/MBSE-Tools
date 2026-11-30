@@ -3,7 +3,29 @@ import * as store from "../projects.ts";
 import * as sim from "../sim.ts";
 import { buildVerdicts, chartLimits, evalExpr, massBudget } from "../calc.ts";
 import { readCondition } from "../edits.ts";
+import type { Analysis } from "../engine.ts";
 import { wrap, pid } from "./common.ts";
+
+/** 判定總覽（ANA-09）：畫面和審查報告共用 */
+export async function verdictRows(id: string, a: Analysis) {
+  const s = await sim.readSim(id);
+  const contents = new Map<string, string>();
+  return buildVerdicts(await store.sources(id), {
+    elements: a.elements, satisfaction: a.satisfaction, bindings: s.bindings,
+    simAt: s.result ? { engine: s.result.engine, at: s.result.at } : null,
+    readCondition: async (file, el) => {
+      if (!contents.has(file)) contents.set(file, await store.readFile(id, file));
+      return readCondition(contents.get(file)!, el);
+    },
+  });
+}
+
+/** 質量預算（ANA-11）：畫面和審查報告共用。頂層零件實例＝直接放在套件裡的 PartUsage */
+export async function budgetRows(id: string, a: Analysis) {
+  const kindOf = new Map(a.elements.map((e) => [e.id, e.kind]));
+  const usages = a.elements.filter((e) => e.kind === "PartUsage" && !e.shared && e.owner && kindOf.get(e.owner) === "Package").map((e) => e.qualifiedName);
+  return massBudget(await store.sources(id), usages);
+}
 
 /** 計算與判定：算式求值、判定總覽、質量預算（ANA-09／06／11）。全部唯讀，只讀模型。 */
 export function mount(app: Express): void {
@@ -11,27 +33,14 @@ export function mount(app: Express): void {
     const id = pid(req);
     const a = await store.analyzeProject(id);
     if (!a.ok) return res.json({ ok: false, rows: [], error: "模型目前有錯誤，請先修正。" });
-    const s = await sim.readSim(id);
-    const contents = new Map<string, string>();
-    const rows = await buildVerdicts(await store.sources(id), {
-      elements: a.elements, satisfaction: a.satisfaction, bindings: s.bindings,
-      simAt: s.result ? { engine: s.result.engine, at: s.result.at } : null,
-      readCondition: async (file, el) => {
-        if (!contents.has(file)) contents.set(file, await store.readFile(id, file));
-        return readCondition(contents.get(file)!, el);
-      },
-    });
-    res.json({ ok: true, rows });
+    res.json({ ok: true, rows: await verdictRows(id, a) });
   }));
 
   app.get("/api/projects/:id/calc/budget", wrap(async (req, res) => {
     const id = pid(req);
     const a = await store.analyzeProject(id);
     if (!a.ok) return res.json({ ok: false, rows: [], error: "模型目前有錯誤，請先修正。" });
-    // 頂層零件實例：直接放在套件裡的 PartUsage
-    const kindOf = new Map(a.elements.map((e) => [e.id, e.kind]));
-    const usages = a.elements.filter((e) => e.kind === "PartUsage" && !e.shared && e.owner && kindOf.get(e.owner) === "Package").map((e) => e.qualifiedName);
-    res.json({ ok: true, rows: await massBudget(await store.sources(id), usages) });
+    res.json({ ok: true, rows: await budgetRows(id, a) });
   }));
 
   // 算式求值（含單位換算）。POST 但不改任何東西。
