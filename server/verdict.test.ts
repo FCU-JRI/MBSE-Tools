@@ -10,7 +10,7 @@ import { exportWorkbook } from "./export.ts";
 import { defaultSettings, evaluateFramework, loadFramework } from "./framework.ts";
 import { evaluateGates } from "./gates.ts";
 import { buildModel, layerVerdicts, viewKeyOfPart } from "../web/src/pages/model/views.ts";
-import { VERDICT_TEXT, judgedRequirements, overallVerdict, verdictByRequirement, verdictCounts, verdictLookup, verdictOf, worstRow } from "../web/src/verdict.ts";
+import { VERDICT_TEXT, judgedRequirements, overallVerdict, prerunVerdict, verdictByRequirement, verdictCounts, verdictLookup, verdictOf, worstRow } from "../web/src/verdict.ts";
 
 const lib = fs.readFileSync(path.join(import.meta.dirname, "..", "library", "JRI.sysml"), "utf8");
 const run = async (body: string) => {
@@ -132,6 +132,9 @@ test("需求範圍：評分準則、參考用的需求、定義和共用庫不�
 test("整體結果（送審預跑）：FAIL 優先；有未判定或沒有需求是未判定；全部成立才是 PASS", () => {
   const n = (holds: number, fails: number, undecided: number) => overallVerdict({ holds, fails, undecided });
   assert.deepEqual([n(2, 1, 3), n(2, 0, 1), n(0, 0, 1), n(0, 0, 0), n(2, 0, 0)], ["fails", "undecided", "undecided", "undecided", "holds"]);
+  const p = (holds: number, fails: number, undecided: number, error?: string) => prerunVerdict({ verdicts: { holds, fails, undecided, ...(error ? { error } : {}) } });
+  assert.deepEqual([p(2, 0, 0), p(2, 1, 0), p(2, 0, 1), p(0, 0, 0)], ["holds", "fails", "undecided", "undecided"]);
+  assert.deepEqual([p(0, 0, 0, "預跑失敗"), p(3, 0, 0, "預跑失敗"), prerunVerdict(null)], [null, null, null], "出錯或沒有預跑，不能變成 PASS");
 });
 
 test("沒有滿足者：首頁、FRR 一致，而且不能通過", async () => {

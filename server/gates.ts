@@ -153,7 +153,7 @@ export const GATES: GateDef[] = [
       { id: "anomalies", label: "沒有未結案的異常", hint: "把異常報告的狀態改為「結案」。",
         run: (c) => { const open = c.of("Anomaly").filter((e) => !/結案|closed/i.test(e.attrs.status ?? ""));
           return { pass: open.length === 0, detail: open.length ? `${open.length} 項未結案` : "無未結案異常", missing: open }; } },
-      { id: "satisfied", label: "可計算的需求皆已滿足", hint: "模型中的數值不符合需求條件，請檢查設計值或需求。",
+      { id: "satisfied", label: "可計算的需求皆已滿足", hint: "不滿足的，檢查設計值或需求；未判定的，補上 require constraint、滿足者或數值。",
         run: (c) => { const all = judgedRequirements(c.a.elements, c.a.satisfaction), n = verdictCounts(c.a.elements, c.a.satisfaction);
           // 未判定（沒有 constraint、沒有滿足者、算不出值）不算通過
           return { pass: n.fails === 0 && n.undecided === 0, detail: `${n.holds} 項滿足，${n.fails} 項不滿足，${n.undecided} 項未判定`,

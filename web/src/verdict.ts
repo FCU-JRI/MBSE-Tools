@@ -59,5 +59,8 @@ export function verdictCounts(elements: readonly ReqElement[], list: readonly Sa
   return n;
 }
 
+/** 送審預跑的 constraint 判定：還沒預跑或預跑出錯是 null（不是 PASS），其他照整體結果 */
+export const prerunVerdict = (p: { verdicts: Record<Verdict, number> & { error?: string } } | null | undefined): Verdict | null => (!p || p.verdicts.error ? null : overallVerdict(p.verdicts));
+
 /** 整體結果：有不成立就是不成立；有未判定、或沒有任何需求可判定，就是未判定；全部成立才是成立 */
 export const overallVerdict = (n: Record<Verdict, number>): Verdict => (n.fails > 0 ? "fails" : n.undecided > 0 || n.holds === 0 ? "undecided" : "holds");

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { api, baseOf, refOf } from "./api.ts";
 import type { BranchState, Me, View } from "./api.ts";
 import { HistoryView } from "./Views.tsx";
-import { overallVerdict } from "./verdict.ts";
+import { VerdictTag } from "./VerdictTag.tsx";
+import { prerunVerdict } from "./verdict.ts";
 
 interface Sync { remote: string; lastPushAt: string | null; error: string | null; pushing: boolean }
 interface Branch { name: string; remote: boolean; ahead: number; behind: number; author: string; date: string; subject: string; ok: boolean; errors: number; firstError: string }
@@ -62,7 +63,7 @@ function PreRunView({ p }: { p: PreRun }) {
       <table>
         <thead><tr><th>項目</th><th>結果</th><th>說明</th></tr></thead>
         <tbody>
-          {row("constraint 判定", v.error ? null : overallVerdict(v) === "holds" ? true : overallVerdict(v) === "fails" ? false : "open", v.error ?? <>成立 {v.holds}／{v.total}，不成立 {v.fails}，未定 {v.undecided}{v.failing.map((x) => <div key={x.requirement} className="caption">{x.name}　{x.note}</div>)}</>)}
+          {row("constraint 判定", ({ holds: true, fails: false, undecided: "open" } as const)[prerunVerdict(p) as "holds"] ?? null, v.error ?? <>成立 {v.holds}／{v.total}，不成立 {v.fails}，未定 {v.undecided}{v.failing.map((x) => <div key={x.requirement} className="caption">{x.name}　{x.note}</div>)}</>)}
           {row("衝突", c.ok ? c.open === 0 : null, c.ok ? <>共 {c.total} 件，未裁決 {c.open}{c.items.filter((x) => !x.decided).map((x, i) => <div key={i} className="caption">{x.name}：{x.condition}</div>)}</> : c.note ?? "未跑")}
           {row("框架檢查", f.ok ? f.passed === f.total : null, f.ok ? <>通過 {f.passed}／{f.total}{f.failing.map((x) => <div key={x} className="caption">未通過：{x}</div>)}{f.warnings.map((x, i) => <div key={i} className="caption">警告：{x}</div>)}</> : f.warnings.join("；") || "未跑", true)}
           {row("質量預算", b.error ? null : b.fails.length === 0, b.error ?? (b.rows === 0 ? "沒有設定質量上限的零件" : <>{b.rows} 項{b.fails.map((x) => <div key={x.name} className="caption">{x.name}：{x.sumKg} kg 超過上限 {x.limitKg} kg</div>)}</>))}
@@ -71,6 +72,13 @@ function PreRunView({ p }: { p: PreRun }) {
       </table>
     </>
   );
+}
+
+/** 分支清單的「預跑／檢查」：送審過就顯示那次預跑的 constraint 判定；沒有預跑時只說明模型可以解析，不寫 PASS */
+function BranchCheck({ r }: { r?: Pick<Review, "status" | "prerun"> }) {
+  if (!r?.prerun || r.status === "withdrawn") return <span className="tag" title="模型可以解析；還沒有預跑結果">可解析</span>;
+  const v = prerunVerdict(r.prerun);
+  return v ? <span title="送審時預跑的 constraint 判定"><VerdictTag v={v} /></span> : <span className="tag">未跑</span>;
 }
 
 /** 送審說明、預跑結果與審查留言（核准、退回、意見）。 */
@@ -228,7 +236,7 @@ export function VersionsView({ id, user, branch, onOpen, onChanged }: { id: stri
                 <tr key={b.name}>
                   <td className="id">{b.name}</td><td>{b.author}</td><td className="id">{when(b.date)}</td><td>{b.ahead} 筆<div className="caption">{b.subject}</div></td>
                   <td><span className={`tag ${reviews[b.name]?.status === "submitted" ? "warn" : reviews[b.name]?.status === "returned" ? "danger" : ""}`}>{STATUS_ZH[reviews[b.name]?.status ?? "withdrawn"]}</span></td>
-                  <td>{b.ok ? <span className="tag done">PASS</span> : <><span className="tag danger">ERR</span><div className="caption">{b.firstError}</div></>}</td>
+                  <td>{b.ok ? <BranchCheck r={reviews[b.name]} /> : <><span className="tag danger">ERR</span><div className="caption">{b.firstError}</div></>}</td>
                   <td><div className="tbtn-row">
                     <button className="tbtn" onClick={() => setReviewOpen(reviewOpen === b.name ? null : b.name)}>送審紀錄</button>
                     <button className="tbtn" onClick={() => onOpen(refOf(id, b.name))}>開啟</button>
