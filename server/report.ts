@@ -1,6 +1,7 @@
 // 審查報告：依節點把模型內容組成一份文件，輸出成 Word（.docx）或可列印成 PDF 的網頁。
 import dagre from "@dagrejs/dagre";
 import { AlignmentType, Document, HeadingLevel, Packer, PageBreak, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from "docx";
+import { verdictByRequirement, verdictKey } from "./engine.ts";
 import type { Analysis } from "./engine.ts";
 import type { Element } from "./extract.ts";
 import type { GateStatus } from "./gates.ts";
@@ -42,8 +43,8 @@ export function buildReport(project: Project, a: Analysis, gates: GateStatus[], 
   const outs = (e: Element, ...k: string[]) => a.relations.filter((r) => r.from === e.id && k.includes(r.kind)).map((r) => label(r.to)).join("；");
   const ins = (e: Element, ...k: string[]) => a.relations.filter((r) => r.to === e.id && k.includes(r.kind)).map((r) => label(r.from)).join("；");
   const zh = (e: Element) => CATEGORY.get(e.category ?? "")?.zh ?? "";
-  const sat = new Map(a.satisfaction.map((s) => [s.requirement, s.status]));
-  const verdict = (e: Element) => ({ holds: "滿足", fails: "不滿足", undecided: "未判定" } as Record<string, string>)[sat.get(e.qualifiedName) ?? ""] ?? "—";
+  const sat = verdictByRequirement(a.satisfaction);
+  const verdict = (e: Element) => ({ holds: "滿足", fails: "不滿足", undecided: "未判定" } as Record<string, string>)[verdictKey(sat, e)] ?? "—";
   const S: Section[] = [];
   const add = (heading: string, paragraphs: string[], table?: Section["table"], extra: Partial<Section> = {}) => { if (!table || table.rows.length > 0) S.push({ heading, level: 2, paragraphs, table, ...extra }); };
   const chapter = (heading: string, paragraphs: string[] = []) => S.push({ heading, level: 1, paragraphs, breakBefore: true });

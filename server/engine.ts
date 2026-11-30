@@ -16,7 +16,23 @@ export interface Satisfaction {
   requirement: string;
   subject: string;
   status: string; // holds | fails | undecided
+  /** 需求沒有 require constraint：解析器仍會回報 holds，但其實沒有判定任何東西 */
+  noConstraint?: true;
 }
+
+/** 報告與 Excel 的每條需求判定：沒有 constraint 的 holds 是未判定；有多個滿足者時，有一個不成立就是不成立，有一個未判定就是未判定 */
+export function verdictByRequirement(list: Satisfaction[]): Map<string, string> {
+  const rank = ["holds", "undecided", "fails"], out = new Map<string, string>();
+  for (const s of list) {
+    const status = s.noConstraint ? "undecided" : s.status, had = out.get(s.requirement);
+    if (had === undefined || rank.indexOf(status) > rank.indexOf(had)) out.set(s.requirement, status);
+  }
+  return out;
+}
+
+/** 一條需求的判定文字鍵：沒有任何判定的需求（沒有滿足者、沒有 constraint，包括只有手動標 verifyStatus 的）是未判定；評分準則等其他類別沒有判定就是空的 */
+export const verdictKey = (byReq: Map<string, string>, e: { qualifiedName: string; category: string | null }): string =>
+  byReq.get(e.qualifiedName) ?? (/Requirement$/.test(e.category ?? "") ? "undecided" : "");
 
 export interface Analysis extends Extracted {
   ok: boolean;
@@ -76,15 +92,17 @@ export async function analyze(sources: readonly Source[], shared: readonly strin
     const raw = (JSON.parse(json.content) as any[]).map((e) => e.payload ?? e);
     const sharedSet = new Set(shared);
     const lines = new Map(sources.map(([n, s]) => [n, s.split("\n")]));
-    extracted = extract(raw, new Set(sources.map(([n]) => n).filter((n) => n !== LIBRARY_FILE && !sharedSet.has(n))), sharedSet,
+    const { constrained, ...ex } = extract(raw, new Set(sources.map(([n]) => n).filter((n) => n !== LIBRARY_FILE && !sharedSet.has(n))), sharedSet,
       // 解析器回報的欄位是 UTF-8 位元組位置，中文字一個字佔三個位元組，不能直接當字串索引
       (file, loc) => Buffer.from(lines.get(file)?.[loc.line - 1] ?? "", "utf8").subarray(Math.max(0, loc.col - 1)).toString("utf8"));
+    extracted = ex;
     try {
       const verdicts = await model.verifySatisfaction();
       satisfaction = verdicts.map((v: any) => ({
         requirement: String(v.verdict?.subject?.requirementId ?? ""),
         subject: String(v.verdict?.subject?.instanceTypeId ?? ""),
         status: normalize(String(v.verdict?.status ?? v.verdict?.kind ?? "")),
+        ...(constrained.has(String(v.verdict?.subject?.requirementId ?? "")) ? {} : { noConstraint: true as const }),
       }));
     } catch {
       // 判定失敗不影響其餘結果；表格上顯示為未判定。

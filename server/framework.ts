@@ -273,7 +273,33 @@ export function openRisk(e: Element, threshold: number): boolean {
   return rs > 0 && ro > 0 && rs * ro >= threshold;
 }
 
-/** 本層這個對象的 FMEA 列：追溯到對象（或它的零件）、它的需求、它的設計方案與候選、分配給它的功能；沒有任何連結的風險看 #layer 標記。 */
+/** 有組成零件的元件才跑設計迴圈（Mars 2026-11-27） */
+const hasParts = (h: Helpers, e: Element) => h.a.elements.some((x) => x.owner === e.id && x.kind === "PartUsage");
+/** 這個零件定義有自己的設計迴圈 */
+const hasOwnLoop = (h: Helpers, e: Element) => e.category === "System" || e.category === "Subsystem" || (e.category === "Component" && hasParts(h, e));
+
+/**
+ * 次系統的 FMEA 另外要算的風險（Mars 2026-11-30）：
+ * - 掛在直屬零件上的。零件有自己的設計迴圈時，它那一層的風險在它自己的迴圈算，這裡只算標成次系統層的；
+ *   沒有標層級、又只連到這種零件的風險，照連結屬於零件那一層。
+ * - 掛在這個次系統是其中一端的介面上的。兩端看連接埠短名 <介面編號>-A／-B，和 N² 表、模型頁相同。
+ */
+function subsystemRisks(h: Helpers, obj: Element): Set<string> {
+  const any = new Set<string>(), tagged = new Set<string>();
+  const defs = new Set(h.a.elements.filter((e) => e.owner === obj.id && e.kind === "PartUsage").flatMap((e) => e.typeIds));
+  for (const id of defs) {
+    const part = h.byId.get(id);
+    if (!part || part.kind !== "PartDefinition" || part.id === obj.id) continue;
+    const ids = hasOwnLoop(h, part) ? tagged : any;
+    ids.add(part.id);
+    for (const e of h.a.elements) if (e.owner === part.id && e.kind !== "PartUsage") ids.add(e.id);
+  }
+  const ports = new Set(h.a.elements.filter((e) => e.kind === "PortUsage" && e.owner === obj.id && e.shortName).map((e) => e.shortName));
+  for (const e of h.a.elements) if (e.kind === "InterfaceUsage" && e.shortName && (ports.has(`${e.shortName}-A`) || ports.has(`${e.shortName}-B`))) any.add(e.id);
+  return new Set(h.of("Risk").filter((r) => h.linked(r, any) || (r.attrs.layer === LAYER_TAG.Subsystem && h.linked(r, tagged))).map((r) => r.id));
+}
+
+/** 本層這個對象的 FMEA 列：追溯到對象（或它的零件）、它的需求、它的設計方案與候選、分配給它的功能；次系統另外加 subsystemRisks；沒有任何連結的風險看 #layer 標記。 */
 function objectRisks(h: Helpers, s: Scope): Element[] {
   const tag = LAYER_TAG[s.layer.subject];
   const ids = s.object ? objectIds(h, s.object) : new Set<string>();
@@ -281,7 +307,8 @@ function objectRisks(h: Helpers, s: Scope): Element[] {
   for (const alt of objectAlternatives(h, s)) { ids.add(alt.id); for (const v of variantsOf(h, alt)) ids.add(v.id); }
   for (const fn of h.of("Function")) if (h.out(fn, ["allocate"]).some((t) => ids.has(t.id))) ids.add(fn.id);
   const loose = (r: Element) => !h.a.relations.some((x) => x.from === r.id || x.to === r.id);
-  return h.of("Risk").filter((r) => h.linked(r, ids) || (loose(r) && (r.attrs.layer ?? "") === tag));
+  const more = s.object && s.layer.subject === "Subsystem" ? subsystemRisks(h, s.object) : new Set<string>();
+  return h.of("Risk").filter((r) => h.linked(r, ids) || more.has(r.id) || (loose(r) && (r.attrs.layer ?? "") === tag));
 }
 
 function objectAlternatives(h: Helpers, s: Scope): Element[] {
@@ -289,7 +316,10 @@ function objectAlternatives(h: Helpers, s: Scope): Element[] {
   for (const r of s.reqs) ids.add(r.id);
   return h.of("DesignAlternative").filter((alt) => {
     const mine = new Set([alt.id, ...h.a.elements.filter((e) => e.owner === alt.id).map((e) => e.id)]);
-    return [...mine].some((m) => h.linked(h.byId.get(m) as Element, ids)) || (s.object !== null && alt.owner === s.object.id);
+    if ([...mine].some((m) => h.linked(h.byId.get(m) as Element, ids)) || (s.object !== null && alt.owner === s.object.id)) return true;
+    // 經由方案比較表（Mars 2026-11-27）：和方案（或候選）有關係的比較表套件，它歸併的需求（套件連到的需求）也算方案連到的需求
+    const trades = h.a.elements.filter((p) => p.kind === "Package" && [...mine].some((m) => h.linked(p, new Set([m]))));
+    return trades.some((p) => h.linked(p, ids));
   });
 }
 const variantsOf = (h: Helpers, alt: Element) => h.a.elements.filter((e) => e.owner === alt.id && /Usage$/.test(e.kind) && e.kind !== "ReferenceUsage" && e.kind !== "AttributeUsage");
@@ -419,7 +449,10 @@ export function layerReqCats(l: Layer): string[] {
 
 function objectsOf(h: Helpers, l: Layer): (Element | null)[] {
   if (l.subject === "mission" || !l.forEach) return [null];
-  return h.of(l.subject);
+  const all = h.of(l.subject);
+  // 元件層（Mars 2026-11-27 決定）：只有「有組成零件的元件」才跑設計迴圈；沒有組成零件的元件是葉節點，在上一層的迴圈裡處理
+  if (l.subject === "Component") return all.filter((e) => hasParts(h, e));
+  return all;
 }
 
 function reqsOf(h: Helpers, l: Layer, obj: Element | null, objs: (Element | null)[]): Element[] {
@@ -611,6 +644,7 @@ export function layerProduces(f: Framework, l: Layer): string[] {
  * 分層歸屬（MOD-02）：每層產生的類別裡，哪些元素屬於這一層。規則和本層 FMEA（objectRisks）同一套：
  * 只有一層產生的類別全部算該層；好幾層都產生的類別（風險、設計方案、性能量度…），有 @LayerTag 就照標記，
  * 沒有就看是否連到本層的對象（或它的零件）、本層需求、本層設計方案與候選、分配給本層對象的功能。
+ * 次系統層的風險再加上每個次系統 FMEA 算到的（直接用 objectRisks），兩邊才會一致；同一條風險可以同時屬於兩層。
  */
 export function layerMembers(f: Framework, ctx: FwContext): Record<string, Record<string, string[]>> {
   const h = helpers(ctx);
@@ -621,13 +655,14 @@ export function layerMembers(f: Framework, ctx: FwContext): Record<string, Recor
   for (const l of f.layers) {
     const tag = LAYER_TAG[l.subject];
     const objs = l.kind === "loop" ? objectsOf(h, l) : [];
-    const ids = new Set<string>();
+    const ids = new Set<string>(), fmea = new Set<string>();
     for (const o of objs) {
       const reqs = reqsOf(h, l, o, objs);
       const s: Scope = { layer: l, step: f.designLoop.steps[0], object: o, reqs };
       if (o) for (const x of objectIds(h, o)) ids.add(x);
       for (const r of reqs) ids.add(r.id);
       for (const alt of objectAlternatives(h, s)) { ids.add(alt.id); for (const v of variantsOf(h, alt)) ids.add(v.id); }
+      if (l.subject === "Subsystem") for (const r of objectRisks(h, s)) fmea.add(r.id);
     }
     for (const fn of h.of("Function")) if (h.out(fn, ["allocate"]).some((t) => ids.has(t.id))) ids.add(fn.id);
     const members: Record<string, string[]> = {};
@@ -635,7 +670,7 @@ export function layerMembers(f: Framework, ctx: FwContext): Record<string, Recor
       if (c === "Doc") continue;
       const els = h.of(c);
       members[c] = ((owners.get(c) ?? 0) <= 1 ? els
-        : els.filter((e) => ((e.attrs.layer ?? "").trim() ? e.attrs.layer === tag : ids.has(e.id) || h.linked(e, ids)))).map((e) => e.id);
+        : els.filter((e) => fmea.has(e.id) || ((e.attrs.layer ?? "").trim() ? e.attrs.layer === tag : ids.has(e.id) || h.linked(e, ids)))).map((e) => e.id);
     }
     out[l.id] = members;
   }
