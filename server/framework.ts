@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { Analysis } from "./engine.ts";
 import type { Element } from "./extract.ts";
 import { CATEGORIES } from "./metamodel.ts";
+import { verdictOf } from "../web/src/verdict.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const FRAMEWORK_FILE = path.join(ROOT, "framework", "jri.json");
@@ -425,8 +426,8 @@ const CHECKS: Partial<Record<string, CheckFn>> = {
   hasCadLink: (_h, s) => (!s.object ? [] : (s.object.attrs.cadUrl ?? "").trim() && (s.object.attrs.cadVersion ?? "").trim() ? [] : [{ id: s.object.id, text: `「${s.object.name}」還沒有 CAD 連結與版本。` }]),
   requirementsHaveValues: (h, s) => {
     const verdicts = verdictsOf(h, s);
-    if (!verdicts.length) return [{ id: s.object?.id ?? null, text: "本層需求還沒有任何可計算的數值條件（require constraint＋滿足關係）。" }];
-    return verdicts.filter((v) => v.status !== "holds" && v.status !== "fails").map((v) => ({ id: reqByQn(h, v.requirement)?.id ?? null, text: `${reqByQn(h, v.requirement)?.name ?? v.requirement} 算不出值（未判定）。` }));
+    if (verdicts.every((v) => v.noConstraint)) return [{ id: s.object?.id ?? null, text: "本層需求還沒有任何可計算的數值條件（require constraint＋滿足關係）。" }];
+    return verdicts.filter((v) => v.status !== "holds" && v.status !== "fails").map((v) => ({ id: reqByQn(h, v.requirement)?.id ?? null, text: `${reqByQn(h, v.requirement)?.name ?? v.requirement} ${v.noConstraint ? "沒有 require constraint" : "算不出值"}（未判定）。` }));
   },
   constraintsPassAndApproved: (h, s) => [
     ...verdictsOf(h, s).filter((v) => v.status !== "holds").map((v) => ({ id: reqByQn(h, v.requirement)?.id ?? null, text: `${reqByQn(h, v.requirement)?.name ?? v.requirement}：${v.status === "fails" ? "不通過" : "未判定"}。` })),
@@ -438,7 +439,7 @@ const CHECKS: Partial<Record<string, CheckFn>> = {
 const reqByQn = (h: Helpers, qn: string) => h.a.elements.find((e) => e.qualifiedName === qn);
 function verdictsOf(h: Helpers, s: Scope) {
   const qns = new Set(s.reqs.map((r) => r.qualifiedName));
-  return h.a.satisfaction.filter((v) => qns.has(v.requirement));
+  return h.a.satisfaction.filter((v) => qns.has(v.requirement)).map((v) => ({ ...v, status: verdictOf(v) }));
 }
 
 /** 迴圈層的需求類別：迴圈前步驟產生的需求，或 inputs 裡的需求 */

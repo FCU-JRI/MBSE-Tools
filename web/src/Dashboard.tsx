@@ -6,6 +6,7 @@ import type { Page } from "./workspace.ts";
 import { listOf } from "./model.ts";
 import { fwOf } from "./Process.tsx";
 import type { FwEval, FwLayer, FwObject } from "./Process.tsx";
+import { verdictCounts, verdictOf } from "./verdict.ts";
 
 interface Task { id: string; title: string; start: string; end: string; done: boolean; re: string }
 interface Pm { tasks: Task[]; costs: { planned: number; actual: number }[] }
@@ -139,8 +140,7 @@ export function Dashboard({ view, go, id, open }: { view: View; go: Go; id: stri
   const satisfied = reqs.filter((e) => has(e, "in", "satisfy")).length;
   const risks = listOf(a.elements, "Risk");
   const openHigh = risks.filter((r) => num(r, "severity") * num(r, "likelihood") >= 15 && !/結案|closed/i.test(r.attrs.status ?? "")).length;
-  const pass = a.satisfaction.filter((s) => s.status === "holds").length;
-  const fails = a.satisfaction.filter((s) => s.status === "fails").length;
+  const { holds: pass, fails, undecided } = verdictCounts(a.elements, a.satisfaction); // 每條需求算一次
   const tasks = pm?.tasks ?? [];
   const late = tasks.filter((t) => !t.done && t.end < today());
   const next = tasks.filter((t) => !t.done).sort((x, y) => x.end.localeCompare(y.end)).slice(0, 5);
@@ -190,7 +190,7 @@ export function Dashboard({ view, go, id, open }: { view: View; go: Go; id: stri
         <button className="kpi" data-go="analysis" onClick={() => go("analysis")}>
           <span className="label">計算判定</span>
           <span className="readout">{pass}<small> PASS</small></span>
-          <span className="caption">{fails > 0 ? <span className="tag danger">{fails} FAIL</span> : "0 FAIL"}</span>
+          <span className="caption">{fails > 0 ? <span className="tag danger">{fails} FAIL</span> : "0 FAIL"} · {undecided} 未判定</span>
         </button>
         <button className="kpi" data-go="tables:fmea" onClick={() => go("tables", "fmea")}>
           <span className="label">高風險未結</span>
@@ -237,7 +237,7 @@ export function Dashboard({ view, go, id, open }: { view: View; go: Go; id: stri
             {outputs.length > 0 && <div className="dash-stats">
               {outputs.slice(0, 6).map((o) => <div key={o.key}><span className="label">{o.zh}</span><span className="data">{Number.isInteger(o.value) ? o.value.toLocaleString("zh-TW") : o.value.toFixed(2)} {o.unit}</span></div>)}
             </div>}
-            <p className="caption" style={{ marginTop: 8 }}>門檻判定：{pass} PASS{fails > 0 ? <> · <span className="tag danger">{fails} FAIL</span></> : " · 0 FAIL"}　餘裕＝離最近一個門檻的距離，負值表示已超出；單位不同或值不是單純數字的需求只列判定。</p>
+            <p className="caption" style={{ marginTop: 8 }}>門檻判定：{pass} PASS{fails > 0 ? <> · <span className="tag danger">{fails} FAIL</span></> : " · 0 FAIL"} · {undecided} 未判定　餘裕＝離最近一個門檻的距離，負值表示已超出；單位不同或值不是單純數字的需求只列判定。</p>
           </section>
         )}
 
@@ -280,12 +280,12 @@ export function Dashboard({ view, go, id, open }: { view: View; go: Go; id: stri
           <div className="dash-subs">
             {subs.map((s) => {
               const mine = a.satisfaction.filter((x) => x.subject === s.qualifiedName || x.subject === s.name || x.subject === s.id);
-              const f = mine.filter((x) => x.status === "fails").length, h = mine.filter((x) => x.status === "holds").length;
+              const n = (v: string) => mine.filter((x) => verdictOf(x) === v).length, f = n("fails"), h = n("holds"), o = n("undecided");
               const parts = a.elements.filter((e) => e.category === "Component" && e.owner === s.id).length;
               return (
                 <button key={s.id} className="dash-sub" data-go="tables:cat:Subsystem" onClick={() => go("tables", "cat:Subsystem")}>
                   <span className="heading">{s.name}</span>
-                  <span className="caption">{parts} 個元件 · {h} PASS{f > 0 && <> · <span className="tag danger">{f} FAIL</span></>}</span>
+                  <span className="caption">{parts} 個元件 · {h} PASS{f > 0 && <> · <span className="tag danger">{f} FAIL</span></>}{o > 0 && ` · ${o} 未判定`}</span>
                 </button>
               );
             })}

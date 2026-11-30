@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { connect } from "@openmbee/opensysml";
 import * as store from "../projects.ts";
 import { wrap, pid } from "./common.ts";
+import { verdictByRequirement, verdictOf, worstRow } from "../../web/src/verdict.ts";
 
 /** 表格頁「公式」：模型裡的 constraint 與 calc（含寫在需求裡、沒有名字的 require constraint）。唯讀。 */
 export interface Formula {
@@ -54,7 +55,7 @@ export async function formulasOf(id: string): Promise<Formula[]> {
   const fileOf = (e: Raw | undefined): string => { for (let i = 0; e && i < 40; i++) { if (e["sysx:sourceDocument"]) return String(e["sysx:sourceDocument"]); e = byId.get(ref(e.owner) ?? ""); } return ""; };
   const locOf = (e: Raw) => (e["sysx:sourceLine"] && e["sysx:sourceEndLine"] ? { line: e["sysx:sourceLine"], col: e["sysx:sourceColumn"] ?? 1, endLine: e["sysx:sourceEndLine"], endCol: e["sysx:sourceEndColumn"] ?? 1 } : null);
   const named = new Map(analysis.elements.map((e) => [e.id, e]));
-  const sat = new Map(analysis.satisfaction.map((s) => [s.requirement, s.status]));
+  const sat = verdictByRequirement(analysis.satisfaction);
   /** 算式裡出現的輸入：特徵參照與鏈（r.apogee），不含 [m] 後面的單位 */
   const inputsOf = (id: string, out: Set<string>, unit = false): void => {
     const e = byId.get(id);
@@ -141,11 +142,11 @@ export async function marginsOf(id: string): Promise<Margin[]> {
       g.unit = (c[4] ?? "").trim();
       groups.set(c[1], g);
     }
-    const verdict = analysis.satisfaction.find((s) => s.requirement === req.qualifiedName);
+    const verdict = worstRow(analysis.satisfaction, (s) => s.requirement === req.qualifiedName);
     const inst = verdict ? analysis.elements.find((e) => e.qualifiedName === verdict.subject) : undefined;
     for (const [chain, g] of groups) {
       const parts = chain.split(".");
-      const row: Margin = { requirement: req.id, shortName: req.shortName ?? "", name: req.name, attribute: parts.slice(1).join("."), subject: inst?.name ?? "", value: null, unit: g.unit, lo: g.lo, hi: g.hi, margin: null, marginPct: null, status: verdict?.status ?? "undecided", note: "" };
+      const row: Margin = { requirement: req.id, shortName: req.shortName ?? "", name: req.name, attribute: parts.slice(1).join("."), subject: inst?.name ?? "", value: null, unit: g.unit, lo: g.lo, hi: g.hi, margin: null, marginPct: null, status: verdict ? verdictOf(verdict) : "undecided", note: "" };
       const raw = parts.length === 2 ? inst?.attrs[parts[1]] : undefined;
       const m = raw === undefined ? null : VALUE.exec(raw);
       if (!inst) row.note = "沒有滿足者實例";

@@ -20,20 +20,6 @@ export interface Satisfaction {
   noConstraint?: true;
 }
 
-/** 報告與 Excel 的每條需求判定：沒有 constraint 的 holds 是未判定；有多個滿足者時，有一個不成立就是不成立，有一個未判定就是未判定 */
-export function verdictByRequirement(list: Satisfaction[]): Map<string, string> {
-  const rank = ["holds", "undecided", "fails"], out = new Map<string, string>();
-  for (const s of list) {
-    const status = s.noConstraint ? "undecided" : s.status, had = out.get(s.requirement);
-    if (had === undefined || rank.indexOf(status) > rank.indexOf(had)) out.set(s.requirement, status);
-  }
-  return out;
-}
-
-/** 一條需求的判定文字鍵：沒有任何判定的需求（沒有滿足者、沒有 constraint，包括只有手動標 verifyStatus 的）是未判定；評分準則等其他類別沒有判定就是空的 */
-export const verdictKey = (byReq: Map<string, string>, e: { qualifiedName: string; category: string | null }): string =>
-  byReq.get(e.qualifiedName) ?? (/Requirement$/.test(e.category ?? "") ? "undecided" : "");
-
 export interface Analysis extends Extracted {
   ok: boolean;
   diagnostics: Diagnostic[];

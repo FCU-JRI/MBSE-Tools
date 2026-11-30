@@ -271,7 +271,7 @@ test("需求狀態以 constraint 為準：沒有 constraint 的 holds 不算通�
   assert.deepEqual(units.map((u) => stBadge(u.st)), Array(3).fill(["待驗證", "pend"]));
   assert.deepEqual(calcBadge(openReqRows(units, new Set())), ["3 項未判定", "pend"]);
   // 報告的需求表與 Excel 用同一個規則：沒有條件的需求是未判定，不能寫成滿足
-  const { verdictByRequirement } = await import("./engine.ts");
+  const { verdictByRequirement } = await import("../web/src/verdict.ts");
   const v = verdictByRequirement(a.satisfaction);
   assert.deepEqual(["Q-1", "Q-2", "Q-4", "Q-5"].map((sn) => v.get(el(sn).qualifiedName)), ["undecided", "holds", "fails", "undecided"]);
   const many = (...st: string[]) => verdictByRequirement(st.map((status) => ({ requirement: "R", subject: "", status }))).get("R");

@@ -8,6 +8,8 @@ import { RiskGrid } from "./Dashboard.tsx";
 import { DataTable } from "./pages/tables/DataTable.tsx";
 import type { Col } from "./pages/tables/DataTable.tsx";
 import { LAYERS, layerOf } from "./pages/tables/layers.ts";
+import { VERDICT_TEXT, verdictByRequirement, verdictKey } from "./verdict.ts";
+import { VerdictTag } from "./VerdictTag.tsx";
 
 const bookOf = (v: View) => ({ id: v.project.id, ok: v.analysis.ok });
 
@@ -29,14 +31,14 @@ function SourceCell({ e, docs }: { e: Element; docs: Doc[] }) {
 export function ReqMatrix({ view, meta, selectedId, onSelect }: Props) {
   const a = view.analysis;
   const byId = new Map(a.elements.map((e) => [e.id, e]));
-  const sat = new Map(a.satisfaction.map((s) => [s.requirement, s.status]));
+  const sat = verdictByRequirement(a.satisfaction);
   const outs = (e: Element, ...k: string[]) => a.relations.filter((r) => r.from === e.id && k.includes(r.kind)).map((r) => byId.get(r.to)).filter((x): x is Element => !!x);
   const ins = (e: Element, ...k: string[]) => a.relations.filter((r) => r.to === e.id && k.includes(r.kind)).map((r) => byId.get(r.from)).filter((x): x is Element => !!x);
   const all = listOf(a.elements, ...REQ);
   const noUp = (e: Element) => outs(e, "derive", "refine", "trace").length === 0 && !e.attrs.sourceDoc;
   const noSat = (e: Element) => ins(e, "satisfy").length === 0;
   const noVer = (e: Element) => ins(e, "verify").length === 0;
-  const verdict = (e: Element) => sat.get(e.qualifiedName);
+  const verdict = (e: Element) => verdictKey(sat, e);
   const miss = <span className="tag danger">MISS</span>;
   const list = (xs: Element[]) => (xs.length ? xs.map((x) => <div key={x.id}>{label(x)}</div>) : miss);
   const names = (xs: Element[]) => (xs.length ? xs.map(label).join("、") : "MISS");
@@ -49,14 +51,14 @@ export function ReqMatrix({ view, meta, selectedId, onSelect }: Props) {
     { key: "up", title: "上層", text: (e) => (noUp(e) ? "MISS" : outs(e, "derive", "refine", "trace").map(label).join("、") || "見出處"), render: (e) => (outs(e, "derive", "refine", "trace").length ? outs(e, "derive", "refine", "trace").map((x) => <div key={x.id}>{label(x)}</div>) : e.attrs.sourceDoc ? <span className="faint">見出處</span> : miss) },
     { key: "sat", title: "滿足者", text: (e) => names(ins(e, "satisfy")), render: (e) => list(ins(e, "satisfy")) },
     { key: "ver", title: "驗證", text: (e) => (noVer(e) ? "MISS" : ins(e, "verify").map((x) => `${label(x)}${x.attrs.kind ? `　${methodZh(x.attrs.kind)}` : ""}`).join("、")), render: (e) => (ins(e, "verify").length ? ins(e, "verify").map((x) => <div key={x.id}>{label(x)}{x.attrs.kind && <span className="faint">　{methodZh(x.attrs.kind)}</span>}</div>) : miss) },
-    { key: "verdict", title: "判定", text: (e) => (verdict(e) === "holds" ? "PASS" : verdict(e) === "fails" ? "FAIL" : ""), render: (e) => (verdict(e) === "holds" ? <span className="tag done">PASS</span> : verdict(e) === "fails" ? <span className="tag danger">FAIL</span> : <span className="faint">—</span>) },
+    { key: "verdict", title: "判定", text: (e) => VERDICT_TEXT[verdict(e)], render: (e) => <VerdictTag v={verdict(e)} /> },
   ];
   return (
     <DataTable name="需求矩陣" title="需求矩陣" book={bookOf(view)} rows={all} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)}
       hint="每條需求要有出處或上層、滿足者與驗證。標 MISS 的是還沒補上的；點一列，右側顯示屬性。"
       chips={[
         { id: "noVer", label: "缺驗證", test: noVer }, { id: "noSat", label: "缺滿足者", test: noSat }, { id: "noUp", label: "缺上層", test: noUp },
-        { id: "fail", label: "FAIL", test: (e) => verdict(e) === "fails" }, { id: "pass", label: "PASS", test: (e) => verdict(e) === "holds" },
+        { id: "fail", label: "FAIL", test: (e) => verdict(e) === "fails" }, { id: "open", label: "未判定", test: (e) => verdict(e) === "undecided" }, { id: "pass", label: "PASS", test: (e) => verdict(e) === "holds" },
       ]}
       filters={[{ id: "level", label: "層級", options: REQ.map((c) => [c, meta.categories.find((x) => x.id === c)?.zh ?? c]), test: (e, v) => e.category === v }]}
       empty="還沒有需求。到「模型」頁新增。" />

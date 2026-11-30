@@ -7,6 +7,8 @@ import { methodZh } from "./Inspector.tsx";
 import { DataTable } from "./pages/tables/DataTable.tsx";
 import type { Col } from "./pages/tables/DataTable.tsx";
 import { PeerMarks } from "./presence.tsx";
+import { verdictByRequirement, verdictKey } from "./verdict.ts";
+import { VerdictTag } from "./VerdictTag.tsx";
 
 
 export function TableView({ view, meta, catId, selectedId, onSelect }: { view: View; meta: Meta; catId: string; selectedId: string | null; onSelect: (id: string) => void }) {
@@ -37,7 +39,7 @@ export function TraceView({ view, selectedId, onSelect }: { view: View; selected
   const els = view.analysis.elements;
   const byId = new Map(els.map((e) => [e.id, e]));
   const reqs = listOf(els, "MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement");
-  const sat = new Map(view.analysis.satisfaction.map((s) => [s.requirement, s.status]));
+  const sat = verdictByRequirement(view.analysis.satisfaction);
   const cell = (list: (Element | undefined)[]): ReactNode => (list.length ? list.map((e, i) => e && <div key={i}>{label(e)}</div>) : <span className="tag danger">MISS</span>);
   const outs = (e: Element, ...k: string[]) => view.analysis.relations.filter((r) => r.from === e.id && k.includes(r.kind)).map((r) => byId.get(r.to));
   const ins = (e: Element, ...k: string[]) => view.analysis.relations.filter((r) => r.to === e.id && k.includes(r.kind)).map((r) => byId.get(r.from));
@@ -49,7 +51,7 @@ export function TraceView({ view, selectedId, onSelect }: { view: View; selected
         <table>
           <thead><tr><th>編號</th><th>需求</th><th>衍生自</th><th>滿足者</th><th>驗證事件</th><th>計算判定</th></tr></thead>
           <tbody>{reqs.map((e) => {
-            const s = sat.get(e.qualifiedName);
+            const s = verdictKey(sat, e);
             return (
               <tr key={e.id} className="rowbtn" aria-selected={e.id === selectedId} onClick={() => onSelect(e.id)} tabIndex={0} onKeyDown={(k) => { if (k.key === "Enter") onSelect(e.id); }}>
                 <td className="id"><PeerMarks id={e.id} size={16} />{e.shortName ?? "—"}</td>
@@ -57,7 +59,7 @@ export function TraceView({ view, selectedId, onSelect }: { view: View; selected
                 <td>{cell(outs(e, "derive", "refine", "trace"))}</td>
                 <td>{cell(ins(e, "satisfy"))}</td>
                 <td>{cell(ins(e, "verify"))}</td>
-                <td>{s === "holds" ? <span className="tag done">PASS</span> : s === "fails" ? <span className="tag danger">FAIL</span> : <span className="faint">—</span>}</td>
+                <td><VerdictTag v={s} /></td>
               </tr>
             );
           })}</tbody>

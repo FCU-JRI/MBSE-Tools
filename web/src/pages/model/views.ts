@@ -2,6 +2,7 @@
 // 一層一張圖：第 1 層任務定義、第 2 層任務剖面、每個系統、每個次系統、每個有組成零件的元件。
 // 每個元素歸到一張圖：需求看滿足者、TPM 與介面看所在的定義，方案、風險、決策、衝突順著關係找到已歸屬的鄰居（同層優先）。
 import type { Element, Relation, View } from "../../api.ts";
+import { verdictOf, worstRow } from "../../verdict.ts";
 
 export type UKind = "source" | "stakeholder" | "concern" | "usecase" | "need" | "goal" | "moe" | "req" | "alt" | "trade" | "risk" | "decision" | "tpm" | "part" | "iface" | "conflict" | "action" | "state";
 export type St = "ok" | "pend" | "bad";
@@ -42,7 +43,7 @@ export const GATE_ZH: Record<string, string> = { proposal: "提案", mdr: "MDR",
 export function reqStatus(e: Element, satisfaction: View["analysis"]["satisfaction"]): St | null {
   const judged = satisfaction.filter((x) => !x.noConstraint && (x.requirement === e.qualifiedName || x.requirement === e.qualifiedName.replace(/^Project::/, "")));
   if (!judged.length) return null;
-  return judged.some((x) => x.status === "fails") ? "bad" : judged.every((x) => x.status === "holds") ? "ok" : "pend";
+  return ({ fails: "bad", holds: "ok", undecided: "pend" } as const)[verdictOf(worstRow(judged, () => true)!)];
 }
 
 function blank(e: Element, kind: UKind, layer: number): U {

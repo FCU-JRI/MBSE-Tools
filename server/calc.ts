@@ -3,6 +3,7 @@
 import { parserConnection } from "./engine.ts";
 import type { Source } from "./engine.ts";
 import { UserError } from "./projects.ts";
+import { verdictOf, worstRow } from "../web/src/verdict.ts";
 
 export interface Quantity {
   /** 以模型宣告的單位表示的數值（例如 600 [cm] 為 600） */
@@ -195,7 +196,7 @@ export interface VerdictRow {
 }
 export interface VerdictInput {
   elements: { id: string; kind: string; name: string; shortName: string | null; qualifiedName: string; file: string; line: number | null; endLine: number | null }[];
-  satisfaction: { requirement: string; subject: string; status: string }[];
+  satisfaction: { requirement: string; subject: string; status: string; noConstraint?: true }[];
   readCondition: (file: string, el: any) => Promise<{ param: string; expr: string } | null>;
   /** 模擬的寫回對應與結果；用來標示數值來源 */
   bindings: { output: string; element: string; attribute: string }[];
@@ -219,11 +220,11 @@ export async function buildVerdicts(sources: readonly Source[], inp: VerdictInpu
     if (!/RequirementUsage$/.test(el.kind)) continue;
     const cond = await inp.readCondition(el.file, el);
     if (!cond?.expr) continue;
-    const sat = inp.satisfaction.find((x) => x.requirement === el.qualifiedName || x.requirement === el.id);
+    const sat = worstRow(inp.satisfaction, (x) => x.requirement === el.qualifiedName || x.requirement === el.id); // 有多個滿足者時看最差的，值也用那一個的
     const subject = sat?.subject ?? "";
     const row: VerdictRow = {
       requirement: el.shortName ?? el.name, name: el.name, qualifiedName: el.qualifiedName, subject,
-      status: (sat?.status as VerdictRow["status"]) ?? "undecided", condition: cond.expr, terms: [], value: null, unit: "", margin: null, source: "", note: sat ? "" : "沒有滿足者（satisfy），無法判定",
+      status: sat ? verdictOf(sat) : "undecided", condition: cond.expr, terms: [], value: null, unit: "", margin: null, source: "", note: sat ? "" : "沒有滿足者（satisfy），無法判定",
     };
     const vals = subject ? await valuesOf2(subject) : undefined;
     for (const part of cond.expr.split(/\s+and\s+/)) {

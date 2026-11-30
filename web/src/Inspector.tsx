@@ -5,6 +5,8 @@ import { api } from "./api.ts";
 import type { Category, Element, Meta, MetaSpec, View } from "./api.ts";
 import { label, listOf, stereotype } from "./model.ts";
 import type { GEdge } from "./model.ts";
+import { verdictByRequirement, verdictKey } from "./verdict.ts";
+import { VerdictTag } from "./VerdictTag.tsx";
 
 export type Selection =
   | { type: "element"; id: string }
@@ -213,7 +215,7 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
   const isVariant = (e: Element) => e.kind === "PartUsage" && byId.get(e.owner ?? "")?.category === "DesignAlternative";
   const targets = els.filter((e) => (e.category || (relKind === "fix" && isVariant(e))) && e.kind !== "ReferenceUsage" && e.id !== el.id);
   const relKinds = ["derive", "refine", "trace", "basis", "satisfy", "allocate", ...(el.category === "Risk" ? ["fix"] : [])];
-  const sat = view.analysis.satisfaction.find((s) => s.requirement === el.qualifiedName);
+  const verdict = /Usage$/.test(el.kind) ? verdictKey(verdictByRequirement(view.analysis.satisfaction), el) : "";
 
   return (
     <>
@@ -227,7 +229,7 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
         <Fields cat={cat} attrs={attrs} setAttrs={setAttrs} />
         <HoldNotes view={view} el={el} />
         <SourceFields view={view} doc={src.doc} section={src.ref} onChange={(d, r) => setSrc({ doc: d, ref: r })} />
-        {sat && <div className="field"><span className="label">計算判定</span><span>{sat.status === "holds" ? <span className="tag done">PASS</span> : sat.status === "fails" ? <span className="tag danger">FAIL</span> : <span className="tag">未判定</span>}</span></div>}
+        {verdict && <div className="field"><span className="label">計算判定</span><span><VerdictTag v={verdict} /></span></div>}
         <Msg m={msg} />
         <div className="tbtn-row" style={{ paddingLeft: 0, marginTop: 8 }}>
           <button className="btn" disabled={busy || !dirty}>{busy ? "寫入中" : "寫入"}</button>

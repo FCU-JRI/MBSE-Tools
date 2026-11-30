@@ -1,6 +1,6 @@
 // 審查報告：依節點把模型內容組成一份文件，輸出成 Word（.docx）或可列印成 PDF 的網頁。
 import { AlignmentType, Document, HeadingLevel, Packer, PageBreak, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from "docx";
-import { verdictByRequirement, verdictKey } from "./engine.ts";
+import { verdictByRequirement, verdictKey } from "../web/src/verdict.ts";
 import type { Analysis } from "./engine.ts";
 import type { Element } from "./extract.ts";
 import type { GateStatus } from "./gates.ts";
