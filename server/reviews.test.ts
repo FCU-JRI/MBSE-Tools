@@ -143,3 +143,157 @@ test("預跑的 constraint 判定：PASS、FAIL、未判定、沒有需求，以
   const broken = await run("part x : 不存在的型別;");
   assert.equal(broken.ok, false); assert.match(broken.error!, /模型有錯誤/);
 });
+
+test("預跑結果過期：只看會影響預跑的輸入；無法確認時不顯示 PASS；重新送審後恢復", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { branchStatus, prerunStatus } = await import("../web/src/prerun.ts");
+  const { checkPrerun, currentInputs, INPUT_ZH, sameInputs, sealInputs } = await import("./prerun-inputs.ts");
+  assert.equal((await call(`${I}/api/projects`, "POST", { id: "px", name: "過期測試", kind: "small", gates: ["pdr", "frr"], template: "blank" })).status, 200);
+  const M = `${I}/api/projects/px`, B = `${I}/api/projects/px@feat~a`, root = path.join(home, "projects", "px"), wt = path.join(home, "branches", "px", "feat~a");
+  const g = (cwd: string, ...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", ...a], { cwd }).toString().trim();
+  const file = (await call(`${M}/files`)).data[0], name = file.name ?? file;
+  const model = (extra = "") => `package Project { private import ISQ::*; private import SI::*; private import JRI::*;
+  part def '合成機' :> System { attribute m : MassValue = 1 [kg]; } part inst : '合成機';
+  requirement <'Q-1'> '合成需求' : SystemRequirement { subject s0 : '合成機'; require constraint { s0.m <= 2 [kg] } } satisfy '合成需求' by inst;
+  ${extra}
+}\n`;
+  const put = async (base: string, content: string) => { const r = await call(`${base}/files/${name}`, "PUT", { content, message: "合成" }); assert.equal(r.status, 200, JSON.stringify(r.data).slice(0, 200)); };
+  await put(M, model());
+  g(root, "branch", "feat/a");
+  assert.equal((await call(B)).status, 200);
+  const X = "part def '分支新增' :> Component;";
+  await put(B, model(X));
+  // 兩個畫面拿到的判斷要一樣
+  const state = async () => {
+    const one = (await call(`${M}/reviews/one?branch=feat/a`)).data.review, list = (await call(`${M}/reviews`)).data.find((r: any) => r.branch === "feat/a");
+    assert.deepEqual(one.prerunCheck, list?.prerunCheck ?? null, "分支清單和送審紀錄一致");
+    return { status: prerunStatus(one.prerun, one.prerunCheck), list: branchStatus(list), reasons: one.prerunCheck?.reasons ?? [], review: one };
+  };
+  const post = async (url: string, body: object) => { const r = await call(url, "POST", body); assert.equal(r.status, 200, JSON.stringify(r.data).slice(0, 300)); };
+  const resubmit = async () => {
+    if ((await state()).review.status !== "withdrawn") await post(`${M}/reviews/withdraw`, { branch: "feat/a" });
+    await post(`${M}/reviews/submit`, { branch: "feat/a", note: "合成" });
+    const s = await state();
+    assert.deepEqual([s.status, s.list, s.reasons], ["holds", "holds", []], "剛送審（含重新送審）是有效的");
+  };
+  const expired = async (why: string[], label: string) => { const s = await state(); assert.deepEqual([s.status, s.list, s.reasons], ["expired", "expired", why], label); };
+
+  assert.deepEqual([(await state()).status, branchStatus(undefined)], ["none", "none"], "還沒預跑：可解析");
+  await resubmit();
+  const sent = JSON.stringify((await state()).review.prerun);
+
+  // 不算過期：留言、退回、會產生提交但不影響預跑的資料
+  const head0 = g(wt, "rev-parse", "HEAD");
+  await post(`${M}/reviews/comment`, { branch: "feat/a", kind: "comment", text: "合成意見" });
+  await post(`${M}/reviews/comment`, { branch: "feat/a", kind: "approve", text: "" });
+  await post(`${M}/reviews/comment`, { branch: "feat/a", kind: "return", text: "合成退回" });
+  await post(`${B}/manual`, { key: "frr.range", done: true });
+  assert.notEqual(g(wt, "rev-parse", "HEAD"), head0, "這些都產生了提交");
+  assert.deepEqual([(await state()).status, (await state()).review.status], ["holds", "returned"]);
+
+  // 改模型：網頁編輯，以及直接提交到分支（例如從 GitHub 同步進來）
+  await put(B, model(`${X} part def '又新增' :> Component;`));
+  await expired([INPUT_ZH.model], "網頁改模型");
+  assert.equal(JSON.stringify((await state()).review.prerun), sent, "原始結果保留，沒有改寫");
+  await put(B, model(X));
+  assert.equal((await state()).status, "holds", "改回一樣的內容，結果仍然有效");
+  await fs.writeFile(path.join(wt, "model", name), model(`${X} part def '外部新增' :> Component;`));
+  g(wt, "commit", "-qam", "外部提交");
+  await expired([INPUT_ZH.model], "外部提交改模型");
+  await resubmit();
+
+  // 改會影響預跑的設定
+  const edit = async (f: string, change: (j: any) => void) => {
+    const at = path.join(wt, f), j = JSON.parse(await fs.readFile(at, "utf8").catch(() => "{}"));
+    change(j); await fs.writeFile(at, JSON.stringify(j)); g(wt, "add", "-A"); g(wt, "commit", "-qm", f);
+  };
+  await edit("project.json", (j) => { j.settings = { ...j.settings, budgetMargin: 0.2, tradeWeights: true }; });
+  await edit("pm.json", (j) => { j.tasks = [{ id: "T1", title: "合成" }]; });
+  await edit("sim.json", (j) => { j.result = { at: "2027-01-01" }; j.bindings = []; });
+  assert.equal((await state()).status, "holds", "預算餘裕、權重、任務、模擬結果與寫回對應都不影響預跑");
+  await edit("project.json", (j) => { j.settings.fmeaThreshold = 9; });
+  await expired([INPUT_ZH.settings], "FMEA 門檻");
+  await resubmit();
+  await edit("project.json", (j) => { j.gates = ["frr"]; });
+  await expired([INPUT_ZH.settings], "審查節點");
+  await resubmit();
+  await edit("pm.json", (j) => { j.docs = [{ id: "D1" }]; });
+  await expired([INPUT_ZH.docs], "登記了來源文件");
+  await resubmit();
+  await edit("sim.json", (j) => { j.inputs = { rocket: { mass_kg: 15 } }; });
+  await expired([INPUT_ZH.sim], "模擬輸入");
+  await resubmit();
+  // 共用元件庫是全部專案共用的，改了也算
+  await fs.mkdir(path.join(home, "shared"), { recursive: true });
+  const shared = path.join(home, "shared", "shared-px.sysml");
+  await fs.writeFile(shared, "package SharedPx { private import JRI::*; part def PxPart :> Component; }\n");
+  await expired([INPUT_ZH.shared], "共用元件庫");
+  await fs.rm(shared);
+  assert.equal((await state()).status, "holds");
+
+  // main：預跑是和共同起點比較，main 自己往前走不影響；合併進分支才會改變輸入
+  await put(M, model("part def '主線新增' :> Component;"));
+  assert.equal((await state()).status, "holds", "只有 main 改變，預跑讀的內容都沒變");
+  await put(M, model((await fs.readFile(path.join(wt, "model", name), "utf8")).split("\n").slice(-3)[0].trim()));
+  const same = g(root, "rev-parse", "HEAD");
+  g(wt, "merge", "-q", "-s", "ours", "-m", "合併 main 的更新", same);
+  await expired([INPUT_ZH.base], "合併 main：分支模型一樣，但比較的起點變了");
+
+  // 無法確認：舊紀錄缺資料、提交找不到、紀錄被合併拼湊、預跑途中有修改、找不到分支
+  await put(B, model(`${X} part def '最後' :> Component;`));
+  await resubmit();
+  const pre = (await state()).review.prerun as any;
+  const judged = async (p: any, branch = "feat/a") => { const c = await checkPrerun("px", branch, p); return { s: prerunStatus(p, c), why: c?.reasons.join() ?? "" }; };
+  assert.equal((await judged(pre)).s, "holds");
+  const { inputs, ...old } = pre;
+  const bad: [string, any, RegExp, string?][] = [
+    ["舊紀錄", old, /舊紀錄/], ["缺一項輸入", { ...pre, inputs: { ...inputs, parts: { ...inputs.parts, base: undefined } } }, /沒有記下/],
+    ["拼湊的紀錄", { ...pre, verdicts: { ...pre.verdicts, total: 99, holds: 99 } }, /對不起來/],
+    ["預跑途中有修改", { ...old, inputsNote: "預跑途中有修改，結果可能混了新舊內容" }, /途中有修改/], ["找不到分支", pre, /找不到這個分支/, "feat/none"],
+  ];
+  for (const [label, p, why, branch] of bad) { const r = await judged(p, branch); assert.equal(r.s, "unknown", label); assert.match(r.why, why, label); }
+  const lost = { ...old, commit: "0123456789abcdef" }, r = await judged({ ...lost, inputs: sealInputs(lost, inputs.parts) });
+  assert.equal(r.s, "unknown"); assert.match(r.why, /找不到預跑當時的提交/);
+  const shuffled = JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(pre).reverse())));
+  assert.equal((await judged(shuffled)).s, "holds", "欄位順序不同不影響");
+  assert.equal(prerunStatus(pre, undefined), "unknown", "沒有檢查結果也不能當成有效");
+  assert.equal(sameInputs(await currentInputs("px@feat~a"), inputs.parts), true, "工作目錄和提交算出來一樣");
+
+  // 舊紀錄從檔案讀得到、不會被改寫；畫面是無法確認
+  const rf = path.join(wt, "reviews", "feat~a.json"), j = JSON.parse(await fs.readFile(rf, "utf8"));
+  assert.equal("prerunCheck" in j, false, "檢查結果不寫進紀錄");
+  delete j.prerun.inputs; await fs.writeFile(rf, JSON.stringify(j)); g(wt, "commit", "-qam", "改成舊紀錄");
+  const s = await state();
+  assert.deepEqual([s.status, s.list, s.review.prerun.verdicts.holds], ["unknown", "unknown", 1]);
+  assert.equal("inputs" in JSON.parse(await fs.readFile(rf, "utf8")).prerun, false);
+  await resubmit();
+  // 撤回後，清單回到「可解析」
+  await post(`${M}/reviews/withdraw`, { branch: "feat/a" });
+  assert.equal((await state()).list, "none");
+  // 合併後，當時的結果不再是目前的結果
+  await resubmit();
+  await post(`${M}/branches/merge`, { name: "feat/a" });
+  await expired([INPUT_ZH.merged], "已合併");
+  const merged = (await state()).review.prerun, real = await checkPrerun("px", "feat/a", merged);
+  assert.equal(real?.state, "expired"); assert.ok(real!.reasons.includes(INPUT_ZH.merged), "直接重算的結果也是已過期");
+});
+
+test("執行模擬整理過的輸入和原本的算同一份；預跑狀態的文字", async () => {
+  const { cleanInputs, DEFAULT_INPUTS, inputsForCompare } = await import("./sim.ts");
+  const stored = { inputs: { rocket: { mass_kg: "15" } } }, full = JSON.parse(JSON.stringify(DEFAULT_INPUTS));
+  full.rocket.mass_kg = "15";
+  assert.deepEqual(inputsForCompare({ inputs: cleanInputs(full), result: { at: "x" } } as any), inputsForCompare(stored));
+  assert.notDeepEqual(inputsForCompare({ inputs: { rocket: { mass_kg: 16 } } }), inputsForCompare(stored));
+  assert.notDeepEqual(inputsForCompare({ ...stored, links: { "rocket.mass_kg": { element: "a", attribute: "m" } } }), inputsForCompare(stored));
+  const { branchStatus, PRERUN_TEXT, prerunHint, prerunStatus } = await import("../web/src/prerun.ts");
+  const pre = (holds: number, fails: number, undecided: number, error?: string) => ({ verdicts: { holds, fails, undecided, ...(error ? { error } : {}) } });
+  const ok = { state: "current" as const, reasons: [] };
+  const text = (p: any, c: any) => PRERUN_TEXT[prerunStatus(p, c)];
+  assert.deepEqual([text(null, null), text(pre(0, 0, 0, "模型有錯誤"), ok), text(pre(1, 0, 0), ok), text(pre(1, 1, 0), ok), text(pre(1, 0, 1), ok)], ["可解析", "未跑", "PASS", "FAIL", "未判定"]);
+  for (const p of [pre(1, 0, 0), pre(0, 1, 0), pre(0, 0, 0, "模型有錯誤")]) {
+    assert.deepEqual([text(p, { state: "expired", reasons: ["模型"] }), text(p, { state: "unknown", reasons: [] }), text(p, null)], ["已過期", "無法確認", "無法確認"]);
+  }
+  assert.equal(PRERUN_TEXT[branchStatus({ status: "withdrawn", prerun: pre(1, 0, 0), prerunCheck: ok })], "可解析", "撤回後不顯示舊的 PASS");
+  assert.match(prerunHint("expired", { state: "expired", reasons: ["模型"] }), /改過：模型/);
+  assert.match(prerunHint("unknown", null), /無法確認/);
+});

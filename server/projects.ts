@@ -16,7 +16,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const HOME_DIR = path.resolve(process.env.JRI_HOME ?? path.join(ROOT, "data"));
 export const DATA_DIR = path.join(HOME_DIR, "projects");
 const TEMPLATE_DIR = path.join(ROOT, "templates");
-const LIBRARY = path.join(ROOT, "library", "JRI.sysml");
+export const LIBRARY = path.join(ROOT, "library", "JRI.sysml");
 
 export interface Signoff {
   gate: string;
@@ -323,7 +323,7 @@ export async function readFile(id: string, file: string): Promise<string> {
 }
 
 const SHARED_DIR = path.join(HOME_DIR, "shared");
-const SHARED_FILE = /^shared-[a-z0-9-]{1,40}\.sysml$/;
+export const SHARED_FILE = /^shared-[a-z0-9-]{1,40}\.sysml$/;
 
 export async function listShared(): Promise<string[]> {
   const names = await fs.readdir(SHARED_DIR).catch(() => [] as string[]);

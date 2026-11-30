@@ -4,6 +4,8 @@ import type { BranchState, Me, View } from "./api.ts";
 import { HistoryView } from "./Views.tsx";
 import { VerdictTag } from "./VerdictTag.tsx";
 import { prerunVerdict } from "./verdict.ts";
+import { branchStatus, PRERUN_TEXT, prerunHint, prerunStatus } from "./prerun.ts";
+import type { PrerunCheck, PrerunStatus } from "./prerun.ts";
 
 interface Sync { remote: string; lastPushAt: string | null; error: string | null; pushing: boolean }
 interface Branch { name: string; remote: boolean; ahead: number; behind: number; author: string; date: string; subject: string; ok: boolean; errors: number; firstError: string }
@@ -44,7 +46,7 @@ interface PreRun {
 interface Comment { id: string; kind: "approve" | "return" | "comment"; by: string; rank: string; at: string; text: string }
 interface Review {
   branch: string; status: "submitted" | "withdrawn" | "returned" | "merged";
-  submitted: { by: string; rank: string; at: string; note: string } | null; prerun: PreRun | null; comments: Comment[];
+  submitted: { by: string; rank: string; at: string; note: string } | null; prerun: PreRun | null; prerunCheck?: PrerunCheck | null; comments: Comment[];
   history: { action: string; by: string; at: string; note: string }[]; merged: { by: string; rank: string; at: string; commit: string; basis: string } | null;
 }
 interface ReviewOne { review: Review; canApprove: boolean; approveNote: string; subsystems: string[] }
@@ -52,18 +54,23 @@ const STATUS_ZH = { submitted: "送審中", withdrawn: "未送審", returned: "�
 const KIND_ZH = { approve: "核准", return: "退回", comment: "意見" } as const;
 
 /** 送審時自動預跑的結果（ANA-12）：constraint 判定、衝突、框架檢查、質量預算、模擬。 */
-function PreRunView({ p }: { p: PreRun }) {
-  const row = (label: string, ok: boolean | null | "open", body: React.ReactNode, warn = false) => (
-    <tr><td>{label}</td><td>{ok === null ? <span className="tag">未跑</span> : ok === "open" ? <span className="tag">未判定</span> : ok ? <span className="tag done">PASS</span> : <span className="tag danger">{warn ? "警告" : "FAIL"}</span>}</td><td>{body}</td></tr>
-  );
+function PreRunView({ p, check }: { p: PreRun; check: PrerunCheck | null | undefined }) {
+  const status = prerunStatus(p, check), stale = status === "expired" || status === "unknown";
+  if (!p.verdicts || !p.conflicts || !p.framework || !p.budget || !p.sim || !p.changes) return <p className="msg"><span className="tag">無法確認</span><span>這筆預跑紀錄不完整，無法顯示。</span></p>;
+  const row = (label: string, ok: boolean | null | "open", body: React.ReactNode, warn = false) => {
+    const text = ok === null ? "未跑" : ok === "open" ? "未判定" : ok ? "PASS" : warn ? "警告" : "FAIL";
+    // 過期或無法確認時，只用淡色文字寫當時的結果，不用標籤，才不會看起來像目前的結果
+    return <tr><td>{label}</td><td>{stale ? <span className="faint">當時：{text}</span> : <span className={ok === true ? "tag done" : ok === false ? "tag danger" : "tag"}>{text}</span>}</td><td className={stale ? "faint" : undefined}>{body}</td></tr>;
+  };
   const v = p.verdicts, c = p.conflicts, f = p.framework, b = p.budget;
   return (
     <>
+      {stale && <p className="msg" role="status"><PrerunTag s={status} check={check} /><span>{prerunHint(status, check)}下面是當時的結果，只供查閱。</span></p>}
       <p className="caption">預跑於 {when(p.at)}（提交 {p.commit}）；新增 {p.changes.added}、修改 {p.changes.changed}、移除 {p.changes.removed}。結果只供審查參考。</p>
       <table>
         <thead><tr><th>項目</th><th>結果</th><th>說明</th></tr></thead>
         <tbody>
-          {row("constraint 判定", ({ holds: true, fails: false, undecided: "open" } as const)[prerunVerdict(p) as "holds"] ?? null, v.error ?? <>成立 {v.holds}／{v.total}，不成立 {v.fails}，未定 {v.undecided}{v.failing.map((x) => <div key={x.requirement} className="caption">{x.name}　{x.note}</div>)}</>)}
+          {row("constraint 判定", ({ holds: true, fails: false, undecided: "open" } as const)[(prerunVerdict(p) ?? "") as "holds"] ?? null, v.error ?? <>成立 {v.holds}／{v.total}，不成立 {v.fails}，未定 {v.undecided}{v.failing.map((x) => <div key={x.requirement} className="caption">{x.name}　{x.note}</div>)}</>)}
           {row("衝突", c.ok ? c.open === 0 : null, c.ok ? <>共 {c.total} 件，未裁決 {c.open}{c.items.filter((x) => !x.decided).map((x, i) => <div key={i} className="caption">{x.name}：{x.condition}</div>)}</> : c.note ?? "未跑")}
           {row("框架檢查", f.ok ? f.passed === f.total : null, f.ok ? <>通過 {f.passed}／{f.total}{f.failing.map((x) => <div key={x} className="caption">未通過：{x}</div>)}{f.warnings.map((x, i) => <div key={i} className="caption">警告：{x}</div>)}</> : f.warnings.join("；") || "未跑", true)}
           {row("質量預算", b.error ? null : b.fails.length === 0, b.error ?? (b.rows === 0 ? "沒有設定質量上限的零件" : <>{b.rows} 項{b.fails.map((x) => <div key={x.name} className="caption">{x.name}：{x.sumKg} kg 超過上限 {x.limitKg} kg</div>)}</>))}
@@ -74,11 +81,9 @@ function PreRunView({ p }: { p: PreRun }) {
   );
 }
 
-/** 分支清單的「預跑／檢查」：送審過就顯示那次預跑的 constraint 判定；沒有預跑時只說明模型可以解析，不寫 PASS */
-function BranchCheck({ r }: { r?: Pick<Review, "status" | "prerun"> }) {
-  if (!r?.prerun || r.status === "withdrawn") return <span className="tag" title="模型可以解析；還沒有預跑結果">可解析</span>;
-  const v = prerunVerdict(r.prerun);
-  return v ? <span title="送審時預跑的 constraint 判定"><VerdictTag v={v} /></span> : <span className="tag">未跑</span>;
+/** 預跑狀態的標籤：分支清單和送審紀錄共用。已過期用警示色，無法確認、可解析、未跑是黑白 */
+function PrerunTag({ s, check }: { s: PrerunStatus; check: PrerunCheck | null | undefined }) {
+  return <span title={prerunHint(s, check)}>{s === "holds" || s === "fails" || s === "undecided" ? <VerdictTag v={s} /> : <span className={s === "expired" ? "tag warn" : "tag"}>{PRERUN_TEXT[s]}</span>}</span>;
 }
 
 /** 送審說明、預跑結果與審查留言（核准、退回、意見）。 */
@@ -111,7 +116,7 @@ function ReviewPanel({ id, branch, user, mainView, onChanged }: { id: string; br
         </div>
       )}
       {active && <div className="tbtn-row"><button className="tbtn" disabled={busy} onClick={() => act("withdraw", {})}>撤回送審</button></div>}
-      {r.prerun && <PreRunView p={r.prerun} />}
+      {r.prerun && <PreRunView p={r.prerun} check={r.prerunCheck} />}
       {r.comments.length > 0 && (
         <table style={{ marginTop: 8 }}>
           <thead><tr><th>類型</th><th>留言者</th><th>時間</th><th>內容</th></tr></thead>
@@ -236,7 +241,7 @@ export function VersionsView({ id, user, branch, onOpen, onChanged }: { id: stri
                 <tr key={b.name}>
                   <td className="id">{b.name}</td><td>{b.author}</td><td className="id">{when(b.date)}</td><td>{b.ahead} 筆<div className="caption">{b.subject}</div></td>
                   <td><span className={`tag ${reviews[b.name]?.status === "submitted" ? "warn" : reviews[b.name]?.status === "returned" ? "danger" : ""}`}>{STATUS_ZH[reviews[b.name]?.status ?? "withdrawn"]}</span></td>
-                  <td>{b.ok ? <BranchCheck r={reviews[b.name]} /> : <><span className="tag danger">ERR</span><div className="caption">{b.firstError}</div></>}</td>
+                  <td>{b.ok ? <PrerunTag s={branchStatus(reviews[b.name])} check={reviews[b.name]?.prerunCheck} /> : <><span className="tag danger">ERR</span><div className="caption">{b.firstError}</div></>}</td>
                   <td><div className="tbtn-row">
                     <button className="tbtn" onClick={() => setReviewOpen(reviewOpen === b.name ? null : b.name)}>送審紀錄</button>
                     <button className="tbtn" onClick={() => onOpen(refOf(id, b.name))}>開啟</button>
