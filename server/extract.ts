@@ -47,6 +47,11 @@ export interface Extracted {
   elements: Element[];
   relations: Relation[];
 }
+/** extract 另外算出的內部資料，不放進 API */
+export interface ExtractedWith extends Extracted {
+  /** 自己或所繼承的定義寫了 require constraint 的需求（完整名稱） */
+  constrained: Set<string>;
+}
 
 type Raw = Record<string, any>;
 
@@ -79,7 +84,7 @@ const refs = (v: any): string[] =>
  * files：專案自己的模型檔；shared：共用元件庫的檔案。其餘（元模型庫、標準庫）不列入。
  * textOf：某個位置開始的那一行原始碼，用來讀標準庫標記的名稱。
  */
-export function extract(raw: Raw[], files: Set<string>, shared: Set<string>, textOf: (file: string, loc: Loc) => string = () => ""): Extracted {
+export function extract(raw: Raw[], files: Set<string>, shared: Set<string>, textOf: (file: string, loc: Loc) => string = () => ""): ExtractedWith {
   const byId = new Map<string, Raw>();
   for (const e of raw) byId.set(e["@id"], e);
 
@@ -309,5 +314,9 @@ export function extract(raw: Raw[], files: Set<string>, shared: Set<string>, tex
       push("succession", ref(e.sourceFeature), refs(e.targetFeature)[0] ?? null, e);
     }
   }
-  return { elements, relations };
+  // 有 require constraint 的需求：自己寫的，或從專案裡的定義繼承來的。沒有 constraint 時解析器也會回報 holds，不能當成通過
+  const own = new Set(raw.filter((e) => e["@type"] === "RequirementConstraintMembership").map((e) => ref(e.owner)).filter((id): id is string => !!id && !!byId.get(id) && inProject(byId.get(id)!)));
+  const inherits = (id: string, seen = new Set<string>()): boolean => own.has(id) || (!seen.has(id) && !!seen.add(id) && (generals.get(id) ?? []).some((g) => inherits(g, seen)));
+  const constrained = new Set(elements.filter((e) => /^Requirement/.test(e.kind) && inherits(e.id)).map((e) => e.qualifiedName));
+  return { elements, relations, constrained };
 }

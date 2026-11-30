@@ -1,5 +1,6 @@
 // Excel 匯出：NASA-HDBK-1009A 第 8、9 章的表格，加上風險、安全、作業與品質的表格。
 import ExcelJS from "exceljs";
+import { verdictByRequirement, verdictKey } from "./engine.ts";
 import type { Analysis } from "./engine.ts";
 import type { Element } from "./extract.ts";
 import { CATEGORY } from "./metamodel.ts";
@@ -50,8 +51,8 @@ export async function exportWorkbook(project: Project, a: Analysis, gates: GateS
   sheet("期望與NGO", [["編號", 12], ["類別", 12], ["名稱", 24], ["內容", 50], ["來源（衍生／追溯）", 32], ["效能量度", 28]],
     of("Expectation", "Need", "Goal", "Objective", "MOE").map((e) => [e.shortName ?? "", catZh(e), e.name, e.doc, outs(e, "derive", "refine", "trace"), ins(e, "refine")]));
 
-  const sat = new Map(a.satisfaction.map((s) => [s.requirement, s.status]));
-  const satZh = (e: Element) => ({ holds: "滿足", fails: "不滿足", undecided: "未判定" } as Record<string, string>)[sat.get(e.qualifiedName) ?? ""] ?? "";
+  const sat = verdictByRequirement(a.satisfaction);
+  const satZh = (e: Element) => ({ holds: "滿足", fails: "不滿足", undecided: "未判定" } as Record<string, string>)[verdictKey(sat, e)] ?? "";
   const reqs = of("MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement", "MOP");
 const src = (e: Element) => { const d = plan.docs.find((x) => x.id === e.attrs.sourceDoc); return e.attrs.sourceDoc ? `${e.attrs.sourceDoc}${d ? " " + d.title : ""}${e.attrs.sourceRef ? " §" + e.attrs.sourceRef : ""}` : ""; };
   sheet("需求矩陣", [["編號", 14], ["層級", 14], ["名稱", 22], ["需求內容", 50], ["出處", 28], ["衍生自", 30], ["滿足者", 22], ["驗證方法", 12], ["驗證事件", 28], ["計算判定", 12]],
