@@ -11,3 +11,19 @@
 .trade td.sel { font-weight: 700; }
 .trade td.rej { text-decoration: line-through; opacity: .7; }
 .howto { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; padding: 8px; border: 1px solid var(--line-strong, #bbb); overflow-x: auto; }
+.trade-adj { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+.trade-adj .input { width: 3.6rem !important; }
+.trade-scale, .trade-reject { max-width: 22rem; white-space: normal; }
+.trade-sens { margin: 4px 0 8px; }
+.tpm-spark { display: block; overflow: visible; }
+.tpm-spark .tpm-line { fill: none; stroke: var(--ink); stroke-width: var(--stroke-hair); }
+.tpm-spark .tpm-thr { stroke: var(--ink-muted); stroke-dasharray: 3 2; stroke-width: 1; }
+.tpm-spark .tpm-pt { fill: var(--ink); }
+.tpm-spark .tpm-bad { fill: var(--danger); }
+/* 表格裡連到元素的文字按鈕：沿用 .tbtn，只去掉按鈕的留白 */
+.tbtn.ref { min-height: 0; margin: 0; padding: 0; color: var(--ink); white-space: normal; text-align: left; text-transform: none; font-size: 12px; letter-spacing: 0.06em; }
+.tbtn.ref:hover, .tbtn.ref[aria-current="true"] { text-decoration: underline; text-underline-offset: 3px; }
+/* 方案比較的表頭：名稱與狀態分兩行；說明文字不跟著表頭轉大寫（kg 不會變 KG） */
+.trade th { white-space: normal; }
+.trade th > .tbtn { display: block; margin-bottom: 4px; }
+.trade th .caption { text-transform: none; letter-spacing: normal; font-weight: 400; margin-top: 4px; }
