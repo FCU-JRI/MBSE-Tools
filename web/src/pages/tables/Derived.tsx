@@ -5,7 +5,7 @@ import { methodZh } from "../../Inspector.tsx";
 import type { Props } from "../../Deliverables.tsx";
 import { DataTable } from "./DataTable.tsx";
 import type { Col } from "./DataTable.tsx";
-import { VERDICT_TEXT, verdictByRequirement, verdictKey } from "../../verdict.ts";
+import { VERDICT_TEXT, verdictLookup } from "../../verdict.ts";
 import { VerdictTag } from "../../VerdictTag.tsx";
 
 const REQ = ["MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement", "MOP"];
@@ -14,10 +14,9 @@ export function VerifyMatrix({ view, selectedId, onSelect }: Props) {
   const a = view.analysis;
   const reqs = listOf(a.elements, ...REQ);
   const events = listOf(a.elements, "VerificationEvent", "ValidationEvent");
-  const sat = verdictByRequirement(a.satisfaction);
+  const verdict = verdictLookup(a.satisfaction);
   const verifies = (ev: Element, r: Element) => a.relations.some((x) => x.kind === "verify" && ((x.from === ev.id && x.to === r.id) || (x.from === r.id && x.to === ev.id)));
   const has = (r: Element) => events.some((ev) => verifies(ev, r));
-  const verdict = (r: Element) => verdictKey(sat, r);
   const cols: Col<Element>[] = [
     { key: "id", title: "需求", text: (r) => `${r.shortName ?? ""} ${r.name}`.trim(), render: (r) => <><span className="id">{r.shortName ?? "—"}</span><div className="caption">{r.name}</div></> },
     ...events.map((ev): Col<Element> => ({ key: ev.id, title: ev.shortName ?? ev.name, text: (r) => (verifies(ev, r) ? "●" : ""), render: (r) => (verifies(ev, r) ? <span title={`${label(ev)}${ev.attrs.kind ? `　${methodZh(ev.attrs.kind)}` : ""}`}>●</span> : <span className="faint">·</span>), cls: "mark" })),

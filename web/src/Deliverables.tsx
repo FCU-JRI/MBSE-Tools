@@ -8,7 +8,7 @@ import { RiskGrid } from "./Dashboard.tsx";
 import { DataTable } from "./pages/tables/DataTable.tsx";
 import type { Col } from "./pages/tables/DataTable.tsx";
 import { LAYERS, layerOf } from "./pages/tables/layers.ts";
-import { VERDICT_TEXT, verdictByRequirement, verdictKey } from "./verdict.ts";
+import { VERDICT_TEXT, verdictLookup } from "./verdict.ts";
 import { VerdictTag } from "./VerdictTag.tsx";
 
 const bookOf = (v: View) => ({ id: v.project.id, ok: v.analysis.ok });
@@ -31,14 +31,13 @@ function SourceCell({ e, docs }: { e: Element; docs: Doc[] }) {
 export function ReqMatrix({ view, meta, selectedId, onSelect }: Props) {
   const a = view.analysis;
   const byId = new Map(a.elements.map((e) => [e.id, e]));
-  const sat = verdictByRequirement(a.satisfaction);
+  const verdict = verdictLookup(a.satisfaction);
   const outs = (e: Element, ...k: string[]) => a.relations.filter((r) => r.from === e.id && k.includes(r.kind)).map((r) => byId.get(r.to)).filter((x): x is Element => !!x);
   const ins = (e: Element, ...k: string[]) => a.relations.filter((r) => r.to === e.id && k.includes(r.kind)).map((r) => byId.get(r.from)).filter((x): x is Element => !!x);
   const all = listOf(a.elements, ...REQ);
   const noUp = (e: Element) => outs(e, "derive", "refine", "trace").length === 0 && !e.attrs.sourceDoc;
   const noSat = (e: Element) => ins(e, "satisfy").length === 0;
   const noVer = (e: Element) => ins(e, "verify").length === 0;
-  const verdict = (e: Element) => verdictKey(sat, e);
   const miss = <span className="tag danger">MISS</span>;
   const list = (xs: Element[]) => (xs.length ? xs.map((x) => <div key={x.id}>{label(x)}</div>) : miss);
   const names = (xs: Element[]) => (xs.length ? xs.map(label).join("、") : "MISS");

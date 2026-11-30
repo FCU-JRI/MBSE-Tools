@@ -6,7 +6,10 @@ import { fileURLToPath } from "node:url";
 import type { Analysis } from "./engine.ts";
 import type { Element } from "./extract.ts";
 import { CATEGORIES } from "./metamodel.ts";
-import { verdictOf } from "../web/src/verdict.ts";
+import { verdictLookup, worstRow } from "../web/src/verdict.ts";
+import type { Verdict } from "../web/src/verdict.ts";
+import { buildModel } from "../web/src/pages/model/views.ts";
+import type { Model } from "../web/src/pages/model/views.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const FRAMEWORK_FILE = path.join(ROOT, "framework", "jri.json");
@@ -244,6 +247,8 @@ interface Helpers {
   out: (e: Element, kinds: string[], cats?: string[]) => Element[];
   inn: (e: Element, kinds: string[], cats?: string[]) => Element[];
   linked: (e: Element, ids: Set<string>) => boolean;
+  /** 模型頁的歸屬（用到才建） */
+  model: () => Model;
 }
 
 function helpers(ctx: FwContext): Helpers {
@@ -254,7 +259,8 @@ function helpers(ctx: FwContext): Helpers {
   const out = (e: Element, kinds: string[], cats?: string[]) => a.relations.filter((r) => r.from === e.id && kinds.includes(r.kind)).map((r) => byId.get(r.to)).filter((x): x is Element => !!x && (!cats || cats.includes(x.category ?? "")));
   const inn = (e: Element, kinds: string[], cats?: string[]) => a.relations.filter((r) => r.to === e.id && kinds.includes(r.kind)).map((r) => byId.get(r.from)).filter((x): x is Element => !!x && (!cats || cats.includes(x.category ?? "")));
   const linked = (e: Element, ids: Set<string>) => a.relations.some((r) => (r.from === e.id && ids.has(r.to)) || (r.to === e.id && ids.has(r.from)));
-  return { a, ctx, of, byId, name: (e) => (e.shortName ? `${e.shortName} ${e.name}` : e.name), out, inn, linked };
+  let model: Model | null = null;
+  return { model: () => (model ??= buildModel({ project: { gates: [] }, analysis: a } as never)), a, ctx, of, byId, name: (e) => (e.shortName ? `${e.shortName} ${e.name}` : e.name), out, inn, linked };
 }
 
 /** 對象本身＋型別是它的零件（usage）＋放在它裡面的元素：判斷「跟這個對象有關」用。 */
@@ -425,21 +431,41 @@ const CHECKS: Partial<Record<string, CheckFn>> = {
   }),
   hasCadLink: (_h, s) => (!s.object ? [] : (s.object.attrs.cadUrl ?? "").trim() && (s.object.attrs.cadVersion ?? "").trim() ? [] : [{ id: s.object.id, text: `「${s.object.name}」還沒有 CAD 連結與版本。` }]),
   requirementsHaveValues: (h, s) => {
-    const verdicts = verdictsOf(h, s);
-    if (verdicts.every((v) => v.noConstraint)) return [{ id: s.object?.id ?? null, text: "本層需求還沒有任何可計算的數值條件（require constraint＋滿足關係）。" }];
-    return verdicts.filter((v) => v.status !== "holds" && v.status !== "fails").map((v) => ({ id: reqByQn(h, v.requirement)?.id ?? null, text: `${reqByQn(h, v.requirement)?.name ?? v.requirement} ${v.noConstraint ? "沒有 require constraint" : "算不出值"}（未判定）。` }));
+    const list = verdictsOf(h, s);
+    if (list.every((v) => v.why === "沒有滿足者" || v.why === "沒有 require constraint")) return [{ id: s.object?.id ?? null, text: "本層需求還沒有任何可計算的數值條件（require constraint＋滿足關係）。" }];
+    return list.filter((v) => v.verdict === "undecided").map((v) => ({ id: v.req.id, text: `${v.req.name} ${v.why}（未判定）。` }));
   },
   constraintsPassAndApproved: (h, s) => [
-    ...verdictsOf(h, s).filter((v) => v.status !== "holds").map((v) => ({ id: reqByQn(h, v.requirement)?.id ?? null, text: `${reqByQn(h, v.requirement)?.name ?? v.requirement}：${v.status === "fails" ? "不通過" : "未判定"}。` })),
+    ...verdictsOf(h, s).filter((v) => v.verdict !== "holds").map((v) => ({ id: v.req.id, text: `${v.req.name}：${v.verdict === "fails" ? "不通過" : `未判定（${v.why}）`}。` })),
     ...(verdictsOf(h, s).length ? [] : [{ id: null, text: "沒有可判定的數值條件，無法判定是否符合需求。" }]),
     ...(h.ctx.approval.ok ? [] : [{ id: null, text: `組長核准：${h.ctx.approval.detail}` }]),
   ],
 };
 
-const reqByQn = (h: Helpers, qn: string) => h.a.elements.find((e) => e.qualifiedName === qn);
-function verdictsOf(h: Helpers, s: Scope) {
-  const qns = new Set(s.reqs.map((r) => r.qualifiedName));
-  return h.a.satisfaction.filter((v) => qns.has(v.requirement)).map((v) => ({ ...v, status: verdictOf(v) }));
+/** 這個對象要判定的需求，每條一次：它的需求，加上這一層沒有滿足者的需求（見 unsatisfiedReqs）。 */
+function verdictsOf(h: Helpers, s: Scope): { req: Element; verdict: Verdict; why: string }[] {
+  const of = verdictLookup(h.a.satisfaction);
+  return [...new Set([...s.reqs, ...unsatisfiedReqs(h, s)])].flatMap((req) => {
+    const verdict = of(req);
+    if (!verdict) return [];
+    const row = worstRow(h.a.satisfaction, (x) => x.requirement === req.qualifiedName);
+    return [{ req, verdict, why: verdict !== "undecided" ? "" : !row && !h.inn(req, ["satisfy"]).length ? "沒有滿足者" : row?.noConstraint ? "沒有 require constraint" : "算不出值" }];
+  });
+}
+
+/**
+ * 這一層沒有滿足者的需求（Mars 2026-11-30：算未判定，不能通過）。屬於哪個對象用模型頁的歸屬（和首頁次系統卡同一份）；
+ * 看不出屬於這一層哪個對象時，每個對象都算，才不會因為沒有歸屬就通過。
+ */
+function unsatisfiedReqs(h: Helpers, s: Scope): Element[] {
+  if (!s.object) return [];
+  const loose = h.of(...layerReqCats(s.layer)).filter((r) => !h.inn(r, ["satisfy"]).length);
+  if (!loose.length) return [];
+  const M = h.model(), objs = new Set(objectsOf(h, s.layer).map((o) => o?.id));
+  return loose.filter((r) => {
+    const owner = M.V.get(M.viewOf.get(r.id) ?? "")?.owner ?? null;
+    return owner && objs.has(owner) ? owner === s.object!.id : true;
+  });
 }
 
 /** 迴圈層的需求類別：迴圈前步驟產生的需求，或 inputs 裡的需求 */

@@ -15,6 +15,7 @@ import { frameworkView, withFrameworkChecks } from "./process.ts";
 import { readPm } from "./pm.ts";
 import * as sim from "./sim.ts";
 import { levelOf, type User } from "./auth.ts";
+import { judgedRequirements, verdictCounts } from "../web/src/verdict.ts";
 
 export const REVIEW_DIR = "reviews";
 export const APPROVERS_FILE = `${REVIEW_DIR}/approvers.json`;
@@ -145,10 +146,14 @@ export async function prerun(ref: string, changes: Change[], who: string): Promi
     },
   }));
   if (typeof rows === "string") out.verdicts.error = rows;
-  else out.verdicts = {
-    ok: true, total: rows.length, holds: rows.filter((r) => r.status === "holds").length, fails: rows.filter((r) => r.status === "fails").length, undecided: rows.filter((r) => r.status === "undecided").length,
-    failing: rows.filter((r) => r.status === "fails").slice(0, 30).map((r) => ({ requirement: r.requirement, name: r.name, note: r.note })),
-  };
+  else {
+    // 和首頁、FRR 同一份判定：沒有 constraint、沒有滿足者的也算；判定總覽只用來補說明
+    const all = judgedRequirements(a.elements, a.satisfaction), noteOf = new Map(rows.map((r) => [r.qualifiedName, r.note]));
+    out.verdicts = {
+      ok: true, total: all.length, ...verdictCounts(a.elements, a.satisfaction),
+      failing: all.filter((x) => x.verdict === "fails").slice(0, 30).map(({ el }) => ({ requirement: el.shortName ?? el.name, name: el.name, note: noteOf.get(el.qualifiedName) ?? "" })),
+    };
+  }
 
   // 衝突
   const cf = await guard(() => detectConflicts(ref));

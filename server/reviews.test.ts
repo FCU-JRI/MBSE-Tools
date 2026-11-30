@@ -56,6 +56,8 @@ test("送審：開分支 → 改 → 送審（預跑）→ 留言 → 撤回 →
   const p = one.review.prerun;
   assert.ok(p && p.verdicts && p.conflicts && p.framework && p.budget && p.sim, "預跑五項都有");
   assert.equal(p.changes.added >= 1, true);
+  // 預跑和首頁、FRR 同一份判定：沒有滿足者的需求（範本的一條和這次新增的）也算未判定
+  assert.deepEqual([p.verdicts.ok, p.verdicts.total, p.verdicts.holds, p.verdicts.fails, p.verdicts.undecided], [true, 3, 1, 0, 2]);
   assert.equal(p.sim.ran, false, "測試環境沒有 RocketPy，標未跑");
   assert.match(p.sim.note, /未跑/);
   assert.ok((await call(`${M}/reviews`)).data.some((r: any) => r.branch === "feat/a" && r.status === "submitted"), "main 看得到送審中");
@@ -119,4 +121,25 @@ test("核准者：設定負責人後，非負責人被擋、負責人與總工�
   assert.equal((await approverCheck("rv", "feat/b", user("O-IV", "lead@x"), "lead")).ok, false, "負責人也要責任工程師以上");
   assert.equal((await approverCheck("rv", "feat/b", { ...user("O-V", "x@x"), rank: null }, "x")).ok, false, "唯讀身分不能核准");
   assert.deepEqual((await call(`${M}/reviews/approvers`)).data, { [sub.name]: ["lead@x"] });
+});
+
+test("預跑的 constraint 判定：PASS、FAIL、未判定、沒有需求，以及模型有錯誤時維持錯誤", async () => {
+  const { prerun } = await import("./reviews.ts");
+  const { overallVerdict } = await import("../web/src/verdict.ts");
+  assert.equal((await call(`${I}/api/projects`, "POST", { id: "pv", name: "預跑測試", kind: "annual", template: "blank" })).status, 200);
+  const dir = path.join(home, "projects", "pv", "model"), file = path.join(dir, (await fs.readdir(dir)).find((f) => f.endsWith(".sysml"))!);
+  const run = async (body: string) => {
+    await fs.writeFile(file, `package Project { private import ISQ::*; private import SI::*; private import JRI::*;
+      part def '合成機' :> System { attribute m : MassValue = 1 [kg]; } part inst : '合成機'; ${body} }`);
+    return (await prerun("pv", [], "測試")).verdicts;
+  };
+  const req = (n: number, limit: number) => `requirement <'Q-${n}'> '需求${n}' : SystemRequirement { subject s0 : '合成機'; require constraint { s0.m <= ${limit} [kg] } } satisfy '需求${n}' by inst;`;
+  const none = "requirement <'Q-8'> '沒有條件' : SystemRequirement { subject s0 : '合成機'; } satisfy '沒有條件' by inst;";
+  const alone = "requirement <'Q-9'> '沒有滿足者' : SystemRequirement { doc /* 合成 */ }";
+  const pass = await run(req(1, 2)), open = await run(req(1, 2) + none + alone), fail = await run(req(1, 2) + req(2, 0.5) + none), empty = await run("");
+  assert.deepEqual([pass, open, fail, empty].map((v) => [v.total, v.holds, v.fails, v.undecided, overallVerdict(v)]),
+    [[1, 1, 0, 0, "holds"], [3, 1, 0, 2, "undecided"], [3, 1, 1, 1, "fails"], [0, 0, 0, 0, "undecided"]]);
+  assert.deepEqual(fail.failing.map((x: any) => x.requirement), ["Q-2"]);
+  const broken = await run("part x : 不存在的型別;");
+  assert.equal(broken.ok, false); assert.match(broken.error!, /模型有錯誤/);
 });

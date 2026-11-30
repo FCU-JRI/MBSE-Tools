@@ -10,7 +10,7 @@ import { exportWorkbook } from "./export.ts";
 import { defaultSettings, evaluateFramework, loadFramework } from "./framework.ts";
 import { evaluateGates } from "./gates.ts";
 import { buildModel, layerVerdicts, viewKeyOfPart } from "../web/src/pages/model/views.ts";
-import { VERDICT_TEXT, verdictByRequirement, verdictCounts, verdictKey, verdictOf, worstRow } from "../web/src/verdict.ts";
+import { VERDICT_TEXT, judgedRequirements, overallVerdict, verdictByRequirement, verdictCounts, verdictLookup, verdictOf, worstRow } from "../web/src/verdict.ts";
 
 const lib = fs.readFileSync(path.join(import.meta.dirname, "..", "library", "JRI.sysml"), "utf8");
 const run = async (body: string) => {
@@ -20,7 +20,7 @@ const run = async (body: string) => {
     ${body} }`]], []);
   assert.ok(a.ok, JSON.stringify(a.diagnostics.slice(0, 2)));
   const el = (sn: string) => a.elements.find((e) => e.shortName === sn)!;
-  return { a, el, of: (sn: string) => verdictKey(verdictByRequirement(a.satisfaction), el(sn)) };
+  return { a, el, of: (sn: string) => verdictLookup(a.satisfaction)(el(sn)) };
 };
 const LIMIT = (subj: string) => `subject s0 : ${subj}; require constraint { s0.m <= 2 [kg] }`;
 const none = `requirement <'N-1'> '沒有條件' : SystemRequirement { subject s0 : '合成機'; attribute verifyStatus : String = "ok"; } satisfy '沒有條件' by good;`;
@@ -34,10 +34,10 @@ test("規則：沒有 constraint 是未判定；多個滿足者取最差的；�
   assert.equal(worstRow(list, (x) => x.requirement === "a")!.subject, "壞", "值也用最差那個滿足者的");
   assert.equal(worstRow(list, (x) => x.requirement === "z"), undefined);
   const e = (qualifiedName: string, category: string | null) => ({ qualifiedName, category, kind: "RequirementUsage" });
-  const by = verdictByRequirement(list);
-  assert.deepEqual([verdictKey(by, e("c", "SystemRequirement")), verdictKey(by, e("z", "SystemRequirement")), verdictKey(by, e("z", "MOP"))], ["holds", "undecided", ""]);
-  assert.equal(VERDICT_TEXT[verdictKey(by, e("b", "SystemRequirement"))], "未判定");
-  assert.deepEqual(verdictCounts([e("a", "SystemRequirement"), e("z", "SystemRequirement"), e("k", "MOP")], list), { holds: 1, fails: 1, undecided: 2 }, "每條需求算一次，沒有滿足者的也算");
+  const of = verdictLookup(list);
+  assert.deepEqual([of(e("c", "SystemRequirement")), of(e("z", "SystemRequirement")), of(e("z", "MOP"))], ["holds", "undecided", ""]);
+  assert.equal(VERDICT_TEXT[of(e("b", "SystemRequirement"))], "未判定");
+  assert.deepEqual(verdictCounts([e("a", "SystemRequirement"), e("b", "SystemRequirement"), e("c", "SystemRequirement"), e("z", "SystemRequirement"), e("k", "MOP")], list), { holds: 1, fails: 1, undecided: 2 }, "每條需求算一次，沒有滿足者的也算");
 });
 
 test("解析：只有 assume constraint 的需求是未判定；繼承來的 require constraint 照樣判定", async () => {
@@ -54,8 +54,8 @@ test("解析：只有 assume constraint 的需求是未判定；繼承來的 req
 test("節點檢查「可計算的需求皆已滿足」：有未判定就不通過；全部判定且滿足才通過", async () => {
   const check = async (body: string) => { const { a } = await run(body); return evaluateGates(a, ["frr"], {}, 0)[0].checks.find((c) => c.label === "可計算的需求皆已滿足")!; };
   const ok = await check(pass), open = await check(pass + none);
-  assert.deepEqual([ok.pass, ok.detail], [true, "有滿足者的需求：1 項滿足，0 項不滿足，0 項未判定"]);
-  assert.deepEqual([open.pass, open.detail, open.missing.map((m) => m.name)], [false, "有滿足者的需求：1 項滿足，0 項不滿足，1 項未判定", ["N-1 沒有條件"]]);
+  assert.deepEqual([ok.pass, ok.detail], [true, "1 項滿足，0 項不滿足，0 項未判定"]);
+  assert.deepEqual([open.pass, open.detail, open.missing.map((m) => m.name)], [false, "1 項滿足，0 項不滿足，1 項未判定", ["N-1 沒有條件"]]);
 });
 
 test("框架進度：沒有 constraint 的需求不能讓「計算」與「是否符合需求」完成", async () => {
@@ -116,5 +116,48 @@ test("首頁次系統卡：和模型頁那一層的需求同一組；底下零�
   const c1 = el("C-1").qualifiedName, more = [...a.satisfaction, { requirement: c1, subject: "另一個", status: "fails" }, { requirement: c1, subject: "再一個", status: "holds" }];
   assert.deepEqual(layerVerdicts(M, k("SA"), more), { holds: 0, fails: 2, undecided: 3 });
   // 和模型頁的需求狀態一致
-  for (const u of M.inView(k("SA")).filter((x) => x.kind === "req")) assert.equal({ holds: "ok", fails: "bad", undecided: "open" }[verdictKey(verdictByRequirement(a.satisfaction), u.el) as "holds"], u.st === "ok" || u.st === "bad" ? u.st : "open", u.sn);
+  for (const u of M.inView(k("SA")).filter((x) => x.kind === "req")) assert.equal({ holds: "ok", fails: "bad", undecided: "open" }[verdictLookup(a.satisfaction)(u.el) as "holds"], u.st === "ok" || u.st === "bad" ? u.st : "open", u.sn);
+});
+
+test("需求範圍：評分準則、參考用的需求、定義和共用庫不算；其他類別有 require constraint 才算", () => {
+  const e = (qualifiedName: string, category: string | null, x: object = {}) => ({ qualifiedName, category, kind: "RequirementUsage", ...x });
+  const els = [e("有", "SystemRequirement"), e("準則", "MOP"), e("準則二", "MOP"), e("量度", "MOP"), e("未分類", null), e("參考", "SystemRequirement", { kind: "ReferenceUsage" }),
+    e("定義", "SystemRequirement", { kind: "RequirementDefinition" }), e("共用", "SystemRequirement", { shared: true })];
+  const list = [{ requirement: "量度", subject: "", status: "fails" }, { requirement: "準則二", subject: "", status: "holds", noConstraint: true as const },
+    { requirement: "參考", subject: "", status: "fails" }, { requirement: "共用", subject: "", status: "fails" }];
+  assert.deepEqual(judgedRequirements(els, list).map((x) => [x.el.qualifiedName, x.verdict]), [["有", "undecided"], ["量度", "fails"]]);
+  assert.deepEqual(verdictCounts(els, list), { holds: 0, fails: 1, undecided: 1 });
+});
+
+test("整體結果（送審預跑）：FAIL 優先；有未判定或沒有需求是未判定；全部成立才是 PASS", () => {
+  const n = (holds: number, fails: number, undecided: number) => overallVerdict({ holds, fails, undecided });
+  assert.deepEqual([n(2, 1, 3), n(2, 0, 1), n(0, 0, 1), n(0, 0, 0), n(2, 0, 0)], ["fails", "undecided", "undecided", "undecided", "holds"]);
+});
+
+test("沒有滿足者：首頁、FRR 一致，而且不能通過", async () => {
+  const { a } = await run(`${pass} requirement <'Z-1'> '沒有滿足者' : SystemRequirement { ${LIMIT("'合成機'")} }`);
+  assert.deepEqual(verdictCounts(a.elements, a.satisfaction), { holds: 1, fails: 0, undecided: 1 });
+  const c = evaluateGates(a, ["frr"], {}, 0)[0].checks.find((x) => x.label === "可計算的需求皆已滿足")!;
+  assert.deepEqual([c.pass, c.detail, c.missing.map((m) => m.name)], [false, "1 項滿足，0 項不滿足，1 項未判定", ["Z-1 沒有滿足者"]]);
+});
+
+test("沒有滿足者：擋框架的「計算」與「是否符合需求」；看得出歸屬就只擋那個對象，看不出就每個都擋", async () => {
+  const done = async (extra: string) => {
+    const { a } = await run(`
+      part def <'SA'> '次甲' :> Subsystem { attribute m : MassValue = 1 [kg]; } part def <'SB'> '次乙' :> Subsystem { attribute m : MassValue = 1 [kg]; }
+      part def '整機' :> System { part sa : '次甲'; part sb : '次乙'; } part top : '整機';
+      requirement <'C-1'> '甲的' : SubsystemRequirement { ${LIMIT("'次甲'")} } satisfy '甲的' by top.sa;
+      requirement <'C-2'> '乙的' : SubsystemRequirement { ${LIMIT("'次乙'")} } satisfy '乙的' by top.sb; ${extra}`);
+    const f = loadFramework(), ev = evaluateFramework(f, { a, settings: defaultSettings(f), docs: 0, approval: { ok: true, detail: "", source: "branches" } });
+    return Object.fromEntries(ev.layers.find((l) => l.id === "subsystem")!.objects.map((o) => [o.name, ["calc", "meets"].map((id) => o.steps.find((s) => s.id === id)!)]));
+  };
+  const flags = (x: Awaited<ReturnType<typeof done>>) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, v.map((s) => s.done)]));
+  assert.deepEqual(flags(await done("")), { 次甲: [true, true], 次乙: [true, true] });
+  const related = await done(`requirement <'C-3'> '跟甲有關' : SubsystemRequirement { ${LIMIT("'次甲'")} } #trace dependency from '跟甲有關' to '甲的';`);
+  assert.deepEqual(flags(related), { 次甲: [false, false], 次乙: [true, true] });
+  assert.ok(related["次甲"][0].issues.some((i) => /跟甲有關.*沒有滿足者/.test(i.text)));
+  assert.ok(related["次甲"][1].issues.some((i) => /跟甲有關.*沒有滿足者/.test(i.text)));
+  assert.deepEqual(flags(await done("requirement <'C-4'> '沒有歸屬' : SubsystemRequirement { doc /* 合成 */ }")), { 次甲: [false, false], 次乙: [false, false] });
+  // 評分準則不是需求，不擋
+  assert.deepEqual(flags(await done("requirement <'K-1'> '合成準則' : MOP { doc /* 合成 */ }")), { 次甲: [true, true], 次乙: [true, true] });
 });

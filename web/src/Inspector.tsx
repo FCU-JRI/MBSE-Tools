@@ -5,7 +5,7 @@ import { api } from "./api.ts";
 import type { Category, Element, Meta, MetaSpec, View } from "./api.ts";
 import { label, listOf, stereotype } from "./model.ts";
 import type { GEdge } from "./model.ts";
-import { verdictByRequirement, verdictKey } from "./verdict.ts";
+import { verdictLookup } from "./verdict.ts";
 import { VerdictTag } from "./VerdictTag.tsx";
 
 export type Selection =
@@ -215,7 +215,7 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
   const isVariant = (e: Element) => e.kind === "PartUsage" && byId.get(e.owner ?? "")?.category === "DesignAlternative";
   const targets = els.filter((e) => (e.category || (relKind === "fix" && isVariant(e))) && e.kind !== "ReferenceUsage" && e.id !== el.id);
   const relKinds = ["derive", "refine", "trace", "basis", "satisfy", "allocate", ...(el.category === "Risk" ? ["fix"] : [])];
-  const verdict = /Usage$/.test(el.kind) ? verdictKey(verdictByRequirement(view.analysis.satisfaction), el) : "";
+  const verdict = verdictLookup(view.analysis.satisfaction)(el);
 
   return (
     <>

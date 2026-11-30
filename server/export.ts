@@ -1,6 +1,6 @@
 // Excel 匯出：NASA-HDBK-1009A 第 8、9 章的表格，加上風險、安全、作業與品質的表格。
 import ExcelJS from "exceljs";
-import { VERDICT_TEXT, verdictByRequirement, verdictKey } from "../web/src/verdict.ts";
+import { VERDICT_TEXT, verdictLookup } from "../web/src/verdict.ts";
 import type { Analysis } from "./engine.ts";
 import type { Element } from "./extract.ts";
 import { CATEGORY, TPM_GATES } from "./metamodel.ts";
@@ -51,8 +51,8 @@ export async function exportWorkbook(project: Project, a: Analysis, gates: GateS
   sheet("期望與NGO", [["編號", 12], ["類別", 12], ["名稱", 24], ["內容", 50], ["來源（衍生／追溯）", 32], ["效能量度", 28]],
     of("Expectation", "Need", "Goal", "Objective", "MOE").map((e) => [e.shortName ?? "", catZh(e), e.name, e.doc, outs(e, "derive", "refine", "trace"), ins(e, "refine")]));
 
-  const sat = verdictByRequirement(a.satisfaction);
-  const satZh = (e: Element) => ({ holds: "滿足", fails: "不滿足", undecided: "未判定" } as Record<string, string>)[verdictKey(sat, e)] ?? "";
+  const verdictFor = verdictLookup(a.satisfaction);
+  const satZh = (e: Element) => ({ holds: "滿足", fails: "不滿足", undecided: "未判定" } as Record<string, string>)[verdictFor(e)] ?? "";
   const reqs = of("MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement", "MOP");
 const src = (e: Element) => { const d = plan.docs.find((x) => x.id === e.attrs.sourceDoc); return e.attrs.sourceDoc ? `${e.attrs.sourceDoc}${d ? " " + d.title : ""}${e.attrs.sourceRef ? " §" + e.attrs.sourceRef : ""}` : ""; };
   sheet("需求矩陣", [["編號", 14], ["層級", 14], ["名稱", 22], ["需求內容", 50], ["出處", 28], ["衍生自", 30], ["滿足者", 22], ["驗證方法", 12], ["驗證事件", 28], ["計算判定", 12]],
@@ -74,7 +74,7 @@ const src = (e: Element) => { const d = plan.docs.find((x) => x.id === e.attrs.s
   // 驗證矩陣：需求 × 驗證／確認事件，● 表示該事件驗證該需求；與網頁表格頁的「驗證矩陣」相同
   const verifies = (ev: Element, r: Element) => a.relations.some((x) => x.kind === "verify" && ((x.from === ev.id && x.to === r.id) || (x.from === r.id && x.to === ev.id)));
   sheet("驗證矩陣", [["需求", 36], ...vers.map((v): [string, number] => [v.shortName ?? v.name, 12]), ["判定", 10], ["缺口", 10]],
-    reqs.map((r) => [`${r.shortName ?? ""} ${r.name}`.trim(), ...vers.map((v) => (verifies(v, r) ? "●" : "")), VERDICT_TEXT[verdictKey(sat, r)], vers.some((v) => verifies(v, r)) ? "" : "缺驗證"]));
+    reqs.map((r) => [`${r.shortName ?? ""} ${r.name}`.trim(), ...vers.map((v) => (verifies(v, r) ? "●" : "")), VERDICT_TEXT[verdictFor(r)], vers.some((v) => verifies(v, r)) ? "" : "缺驗證"]));
 
   const formulas = await formulasOf(project.id).catch(() => []);
   sheet("公式清單", [["種類", 16], ["名稱", 24], ["所屬", 34], ["算式", 60], ["輸入", 28], ["結果／判定", 12]],

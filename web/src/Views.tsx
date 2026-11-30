@@ -7,7 +7,7 @@ import { methodZh } from "./Inspector.tsx";
 import { DataTable } from "./pages/tables/DataTable.tsx";
 import type { Col } from "./pages/tables/DataTable.tsx";
 import { PeerMarks } from "./presence.tsx";
-import { verdictByRequirement, verdictKey } from "./verdict.ts";
+import { verdictLookup } from "./verdict.ts";
 import { VerdictTag } from "./VerdictTag.tsx";
 
 
@@ -39,7 +39,7 @@ export function TraceView({ view, selectedId, onSelect }: { view: View; selected
   const els = view.analysis.elements;
   const byId = new Map(els.map((e) => [e.id, e]));
   const reqs = listOf(els, "MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement");
-  const sat = verdictByRequirement(view.analysis.satisfaction);
+  const verdict = verdictLookup(view.analysis.satisfaction);
   const cell = (list: (Element | undefined)[]): ReactNode => (list.length ? list.map((e, i) => e && <div key={i}>{label(e)}</div>) : <span className="tag danger">MISS</span>);
   const outs = (e: Element, ...k: string[]) => view.analysis.relations.filter((r) => r.from === e.id && k.includes(r.kind)).map((r) => byId.get(r.to));
   const ins = (e: Element, ...k: string[]) => view.analysis.relations.filter((r) => r.to === e.id && k.includes(r.kind)).map((r) => byId.get(r.from));
@@ -51,7 +51,7 @@ export function TraceView({ view, selectedId, onSelect }: { view: View; selected
         <table>
           <thead><tr><th>編號</th><th>需求</th><th>衍生自</th><th>滿足者</th><th>驗證事件</th><th>計算判定</th></tr></thead>
           <tbody>{reqs.map((e) => {
-            const s = verdictKey(sat, e);
+            const s = verdict(e);
             return (
               <tr key={e.id} className="rowbtn" aria-selected={e.id === selectedId} onClick={() => onSelect(e.id)} tabIndex={0} onKeyDown={(k) => { if (k.key === "Enter") onSelect(e.id); }}>
                 <td className="id"><PeerMarks id={e.id} size={16} />{e.shortName ?? "—"}</td>
