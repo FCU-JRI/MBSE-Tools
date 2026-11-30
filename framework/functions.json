@@ -2037,7 +2037,7 @@
    "sources": "TR-04；RFP F3",
    "framework": "designLoop.meets",
    "verify": "開 PR 時自動跑並把結果貼在 PR",
-   "note": "WP6 #49：送審時伺服器預跑 constraint、衝突、框架檢查、質量預算；無 RocketPy 標未跑；constraint 判定分 PASS、FAIL、未判定，和首頁、FRR 同一份判定（Mars 2026-11-30）"
+   "note": "WP6 #49：送審時伺服器預跑 constraint、衝突、框架檢查、質量預算；無 RocketPy 標未跑；constraint 判定分 PASS、FAIL、未判定，和首頁、FRR 同一份判定（Mars 2026-11-30）；預跑後改到會影響結果的輸入就顯示已過期，分不出來就顯示無法確認（server/prerun-inputs.ts）；只改顯示，不擋核准或合併，也不自動重跑"
   },
   {
    "id": "ANA-13",
@@ -2088,7 +2088,7 @@
    "sources": "SPEC 專案管理；server/gates.ts",
    "framework": "layers.gate",
    "verify": "節點檢查來自框架",
-   "note": "WP3 #46：節點卡加框架檢查（另列、不計入完成數）"
+   "note": "WP3 #46：節點卡加框架檢查（另列、不計入完成數）；FRR「可計算的需求皆已滿足」：沒有可判定的需求時不能通過，和送審預跑共用 overallVerdict"
   },
   {
    "id": "MGT-03",
