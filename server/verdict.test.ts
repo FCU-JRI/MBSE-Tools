@@ -164,3 +164,19 @@ test("沒有滿足者：擋框架的「計算」與「是否符合需求」；�
   // 評分準則不是需求，不擋
   assert.deepEqual(flags(await done("requirement <'K-1'> '合成準則' : MOP { doc /* 合成 */ }")), { 次甲: [true, true], 次乙: [true, true] });
 });
+
+test("FRR：沒有任何可判定的需求不能通過，並提醒；和預跑同一個規則", async () => {
+  const fr = async (body: string, shared: [string, string][] = []) => {
+    const a = await analyze([["JRI.sysml", lib], ...shared, ["model.sysml", `package Project { private import ISQ::*; private import SI::*; private import JRI::*; ${body} }`]], shared.map(([n]) => n));
+    assert.ok(a.ok, JSON.stringify(a.diagnostics.slice(0, 2)));
+    const c = evaluateGates(a, ["frr"], {}, 0)[0].checks.find((x) => x.label === "可計算的需求皆已滿足")!;
+    assert.equal(c.pass, overallVerdict(verdictCounts(a.elements, a.satisfaction)) === "holds", "和送審預跑一致");
+    return [c.pass, c.detail, c.missing.length];
+  };
+  const none = [false, "沒有可判定的需求", 0];
+  assert.deepEqual(await fr(""), none, "完全沒有需求");
+  assert.deepEqual(await fr("requirement <'K-1'> '合成準則' : MOP { doc /* 合成 */ }"), none, "只有評分準則");
+  assert.deepEqual(await fr("requirement def '合成定義' :> SystemRequirement { doc /* 合成 */ }"), none, "只有定義");
+  assert.deepEqual(await fr("private import SharedR::*;", [["shared-r.sysml", "package SharedR { private import JRI::*; requirement <'SR-9'> sharedReq : SystemRequirement { doc /* 合成 */ } }"]]), none, "只有共用庫的需求");
+  assert.deepEqual(await fr(`part def '合成機' :> System { attribute m : MassValue = 1 [kg]; } part good : '合成機'; ${pass}`), [true, "1 項滿足，0 項不滿足，0 項未判定", 0], "全部成立");
+});
