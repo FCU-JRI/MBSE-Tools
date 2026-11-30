@@ -9,7 +9,7 @@ import { buildVerdicts } from "./calc.ts";
 import { exportWorkbook } from "./export.ts";
 import { defaultSettings, evaluateFramework, loadFramework } from "./framework.ts";
 import { evaluateGates } from "./gates.ts";
-import { buildModel } from "../web/src/pages/model/views.ts";
+import { buildModel, layerVerdicts, viewKeyOfPart } from "../web/src/pages/model/views.ts";
 import { VERDICT_TEXT, verdictByRequirement, verdictCounts, verdictKey, verdictOf, worstRow } from "../web/src/verdict.ts";
 
 const lib = fs.readFileSync(path.join(import.meta.dirname, "..", "library", "JRI.sysml"), "utf8");
@@ -87,4 +87,34 @@ test("Excel 驗證矩陣、模型頁與判定總覽的結果一致", async () =>
   assert.equal((await verdicts([r("holds", true)]))[0].status, "undecided");
   assert.equal((await verdicts([r("holds"), r("fails")]))[0].status, "fails");
   assert.equal((await verdicts([r("holds")]))[0].status, "holds");
+});
+
+test("首頁次系統卡：和模型頁那一層的需求同一組；底下零件滿足的也算，每條算一次，其他層的不算", async () => {
+  const { a, el } = await run(`
+    part def '輕件' :> Component { attribute m : MassValue = 1 [kg]; } part def '重件' :> Component { attribute m : MassValue = 5 [kg]; }
+    part def '空件' :> Component { attribute m : MassValue; } part def '內件' :> Component { attribute m : MassValue = 5 [kg]; }
+    part def '組件' :> Component { attribute m : MassValue = 1 [kg]; part i1 : '內件'; }
+    part def <'SA'> '次甲' :> Subsystem { attribute m : MassValue = 1 [kg]; part p1 : '輕件'; part p2 : '重件'; part p3 : '組件'; part p4 : '空件'; }
+    part def <'SB'> '次乙' :> Subsystem { attribute m : MassValue = 1 [kg]; }
+    part def '整機' :> System { attribute m : MassValue = 1 [kg]; part sa : '次甲'; part sb : '次乙'; }
+    part top : '整機';
+    requirement <'C-1'> '次系統自己滿足' : SubsystemRequirement { ${LIMIT("'次甲'")} } satisfy '次系統自己滿足' by top.sa;
+    requirement <'C-2'> '底下零件不成立' : SubsystemRequirement { ${LIMIT("'重件'")} } satisfy '底下零件不成立' by top.sa.p2;
+    requirement <'C-3'> '底下零件沒有條件' : SubsystemRequirement { subject s0 : '輕件'; } satisfy '底下零件沒有條件' by top.sa.p1;
+    requirement <'C-4'> '零件沒有這個值' : SubsystemRequirement { subject s0 : '空件'; require constraint { s0.m <= 2 [kg] } } satisfy '零件沒有這個值' by top.sa.p4;
+    requirement <'C-5'> '沒有滿足者' : SubsystemRequirement { ${LIMIT("'次甲'")} }
+    #trace dependency from '沒有滿足者' to '次系統自己滿足';
+    requirement <'C-6'> '元件層' : ComponentRequirement { ${LIMIT("'內件'")} } satisfy '元件層' by top.sa.p3.i1;
+    requirement <'C-7'> '系統層' : SystemRequirement { ${LIMIT("'整機'")} } satisfy '系統層' by top;
+    requirement <'C-8'> '次乙的' : SubsystemRequirement { ${LIMIT("'次乙'")} } satisfy '次乙的' by top.sb;`);
+  const M = buildModel({ project: { gates: ["pdr"] }, analysis: a } as any), k = (sn: string) => viewKeyOfPart(el(sn).id);
+  const inLayer = (sn: string) => M.inView(k(sn)).filter((u) => u.kind === "req").map((u) => u.sn).sort();
+  assert.deepEqual(inLayer("SA"), ["C-1", "C-2", "C-3", "C-4", "C-5"], "元件層、系統層和別的次系統的需求不算");
+  assert.deepEqual(layerVerdicts(M, k("SA"), a.satisfaction), { holds: 1, fails: 1, undecided: 3 });
+  assert.deepEqual([inLayer("SB"), layerVerdicts(M, k("SB"), a.satisfaction)], [["C-8"], { holds: 1, fails: 0, undecided: 0 }]);
+  // 同一條需求再多一個不成立的滿足者：只算一次，而且一定是不成立
+  const c1 = el("C-1").qualifiedName, more = [...a.satisfaction, { requirement: c1, subject: "另一個", status: "fails" }, { requirement: c1, subject: "再一個", status: "holds" }];
+  assert.deepEqual(layerVerdicts(M, k("SA"), more), { holds: 0, fails: 2, undecided: 3 });
+  // 和模型頁的需求狀態一致
+  for (const u of M.inView(k("SA")).filter((x) => x.kind === "req")) assert.equal({ holds: "ok", fails: "bad", undecided: "open" }[verdictKey(verdictByRequirement(a.satisfaction), u.el) as "holds"], u.st === "ok" || u.st === "bad" ? u.st : "open", u.sn);
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import "./pages/tables/wp5a.css";
 import { api } from "./api.ts";
 import type { Element, View } from "./api.ts";
@@ -6,7 +6,8 @@ import type { Page } from "./workspace.ts";
 import { listOf } from "./model.ts";
 import { fwOf } from "./Process.tsx";
 import type { FwEval, FwLayer, FwObject } from "./Process.tsx";
-import { verdictCounts, verdictOf } from "./verdict.ts";
+import { verdictCounts } from "./verdict.ts";
+import { buildModel, layerVerdicts, viewKeyOfPart } from "./pages/model/views.ts";
 
 interface Task { id: string; title: string; start: string; end: string; done: boolean; re: string }
 interface Pm { tasks: Task[]; costs: { planned: number; actual: number }[] }
@@ -152,6 +153,7 @@ export function Dashboard({ view, go, id, open }: { view: View; go: Go; id: stri
   const weekAgo = Date.now() - 7 * 86400000;
   const merged = (hist ?? []).filter((h) => h.message.startsWith("合併分支 ") && new Date(h.date).getTime() >= weekAgo).length;
   const subs = listOf(a.elements, "Subsystem");
+  const model = useMemo(() => buildModel(view), [view]);
   const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0);
 
   return (
@@ -279,13 +281,13 @@ export function Dashboard({ view, go, id, open }: { view: View; go: Go; id: stri
         {subs.length === 0 ? <p className="caption">還沒有次系統。</p> : (
           <div className="dash-subs">
             {subs.map((s) => {
-              const mine = a.satisfaction.filter((x) => x.subject === s.qualifiedName || x.subject === s.name || x.subject === s.id);
-              const n = (v: string) => mine.filter((x) => verdictOf(x) === v).length, f = n("fails"), h = n("holds"), o = n("undecided");
+              // 和模型頁這個次系統那一層的需求同一組（包括由底下零件滿足的）
+              const { holds: h, fails: f, undecided: o } = layerVerdicts(model, viewKeyOfPart(s.id), a.satisfaction);
               const parts = a.elements.filter((e) => e.category === "Component" && e.owner === s.id).length;
               return (
                 <button key={s.id} className="dash-sub" data-go="tables:cat:Subsystem" onClick={() => go("tables", "cat:Subsystem")}>
                   <span className="heading">{s.name}</span>
-                  <span className="caption">{parts} 個元件 · {h} PASS{f > 0 && <> · <span className="tag danger">{f} FAIL</span></>}{o > 0 && ` · ${o} 未判定`}</span>
+                  <span className="caption">{parts} 個元件 · {h} PASS{f > 0 && <> · <span className="tag danger">{f} FAIL</span></>}{o > 0 && <> · <span style={{ whiteSpace: "nowrap" }}>{o} 未判定</span></>}</span>
                 </button>
               );
             })}

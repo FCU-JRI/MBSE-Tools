@@ -2,7 +2,8 @@
 .model-bar { display: flex; align-items: center; gap: var(--space-3); min-height: 40px; padding: 0 var(--space-4); border-bottom: var(--stroke-hair) solid var(--line); flex: none; }
 .model-bar .grow { flex: 1; }
 .model-bar .tbtn[aria-pressed="true"] { color: var(--ink); font-weight: 700; }
-.model-main { display: flex; flex: 1; min-height: 0; }
+/* contain：圖的最小寬度只在自己的捲動區裡生效，不把整頁撐寬（右欄才不會被推出畫面） */
+.model-main { display: flex; flex: 1; min-height: 0; contain: inline-size; }
 .source-drawer { flex: none; height: 45%; min-height: 240px; display: flex; flex-direction: column; border-top: var(--stroke-hair) solid var(--line-strong); background: var(--bg); }
 .source-drawer-head { padding: 0 var(--space-4); min-height: 32px; }
 .source-drawer-head .grow { flex: 1; }

@@ -2,7 +2,8 @@
 // 一層一張圖：第 1 層任務定義、第 2 層任務剖面、每個系統、每個次系統、每個有組成零件的元件。
 // 每個元素歸到一張圖：需求看滿足者、TPM 與介面看所在的定義，方案、風險、決策、衝突順著關係找到已歸屬的鄰居（同層優先）。
 import type { Element, Relation, View } from "../../api.ts";
-import { verdictOf, worstRow } from "../../verdict.ts";
+import { verdictByRequirement, verdictKey, verdictOf, worstRow } from "../../verdict.ts";
+import type { SatRow, Verdict } from "../../verdict.ts";
 
 export type UKind = "source" | "stakeholder" | "concern" | "usecase" | "need" | "goal" | "moe" | "req" | "alt" | "trade" | "risk" | "decision" | "tpm" | "part" | "iface" | "conflict" | "action" | "state";
 export type St = "ok" | "pend" | "bad";
@@ -223,6 +224,13 @@ export function buildModel(view: View): Model {
 }
 
 export const viewKeyOfPart = (id: string) => `p:${id}`;
+
+/** 一張層級圖裡需求的判定統計（首頁次系統卡）：需求就是模型頁那一層列出的那些，每條算一次；沒有滿足者或沒有 constraint 的是未判定。 */
+export function layerVerdicts(M: Model, k: string, satisfaction: readonly SatRow[]): Record<Verdict, number> {
+  const by = verdictByRequirement(satisfaction), n: Record<Verdict, number> = { holds: 0, fails: 0, undecided: 0 };
+  for (const u of M.inView(k)) if (u.kind === "req") n[verdictKey(by, u.el) || "undecided"]++;
+  return n;
+}
 export type { Relation };
 
 /** 喊卡範圍（Mars 2026-11-27）：元素所在的層，加上它往上的層鏈上，所有喊卡中的決策 id。
