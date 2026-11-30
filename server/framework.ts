@@ -282,8 +282,8 @@ export function openRisk(e: Element, threshold: number): boolean {
 
 /** 有組成零件的元件才跑設計迴圈（Mars 2026-11-27） */
 const hasParts = (h: Helpers, e: Element) => h.a.elements.some((x) => x.owner === e.id && x.kind === "PartUsage");
-/** 這個零件定義有自己的設計迴圈 */
-const hasOwnLoop = (h: Helpers, e: Element) => e.category === "System" || e.category === "Subsystem" || (e.category === "Component" && hasParts(h, e));
+/** 這個零件定義有自己的設計迴圈（和 objectsOf 的對象一致；共用庫的零件不是對象，沒有迴圈） */
+const hasOwnLoop = (h: Helpers, e: Element) => e.kind === "PartDefinition" && !e.shared && (e.category === "System" || e.category === "Subsystem" || (e.category === "Component" && hasParts(h, e)));
 
 /**
  * 次系統的 FMEA 另外要算的風險（Mars 2026-11-30）：
@@ -315,7 +315,11 @@ function objectRisks(h: Helpers, s: Scope): Element[] {
   for (const fn of h.of("Function")) if (h.out(fn, ["allocate"]).some((t) => ids.has(t.id))) ids.add(fn.id);
   const loose = (r: Element) => !h.a.relations.some((x) => x.from === r.id || x.to === r.id);
   const more = s.object && s.layer.subject === "Subsystem" ? subsystemRisks(h, s.object) : new Set<string>();
-  return h.of("Risk").filter((r) => h.linked(r, ids) || more.has(r.id) || (loose(r) && (r.attrs.layer ?? "") === tag));
+  // 標成元件層、掛在零件使用上的風險：零件有自己的迴圈時由那個迴圈算，次系統不重複算（Mars 2026-11-30）；同時連到次系統其他項目的照樣算
+  const looped = new Set(s.object && s.layer.subject === "Subsystem" ? h.a.elements.filter((e) => e.owner === s.object!.id && e.kind === "PartUsage"
+    && e.typeIds.some((t) => { const d = h.byId.get(t); return !!d && hasOwnLoop(h, d); })).map((e) => e.id) : []);
+  const rest = new Set([...ids].filter((id) => !looped.has(id)));
+  return h.of("Risk").filter((r) => h.linked(r, r.attrs.layer === LAYER_TAG.Component ? rest : ids) || more.has(r.id) || (loose(r) && (r.attrs.layer ?? "") === tag));
 }
 
 function objectAlternatives(h: Helpers, s: Scope): Element[] {

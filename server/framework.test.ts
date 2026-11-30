@@ -101,6 +101,7 @@ test("次系統 FMEA：直屬零件與參與的介面上的風險都算；有迴
     ${risk("K12", "subsystem", "'葉丙'")}
     ${risk("K13", "component", "'次甲'")}
     ${risk("K14", "component", "'次甲'::a2")}
+    ${risk("K17", "component", "'次甲'::a2", "'次甲'")}
     ${risk("K15", "subsystem")}
     ${risk("K16", "subsystem", "'葉乙'")}
   }`]], []);
@@ -111,11 +112,11 @@ test("次系統 FMEA：直屬零件與參與的介面上的風險都算；有迴
   const ev = evaluateFramework(f, ctx);
   const fmea = (layer: string, name: string) => ev.layers.find((l) => l.id === layer)!.objects.find((o) => o.name === name)!.steps.find((s) => s.id === "fmea")!.issues.map((i) => sn(i.id)).filter((x) => x.startsWith("K")).sort();
   const A = fmea("subsystem", "次甲"), B = fmea("subsystem", "次乙"), C = fmea("subsystem", "次丙");
-  assert.deepEqual(A, ["K01", "K02", "K03", "K06", "K07", "K08", "K09", "K10", "K13", "K14", "K15"], "K04、K05 只屬於有迴圈的零件自己那一層；K12 掛在更下層的零件；K11 的介面沒有參與；K13～K15 是原本就算到的");
+  assert.deepEqual(A, ["K01", "K02", "K03", "K06", "K07", "K08", "K09", "K10", "K13", "K15", "K17"], "K04、K05、K14 只屬於有迴圈的零件自己那一層；K17 同時連到次系統，照樣算；K12 掛在更下層的零件；K11 的介面沒有參與；K13、K15 是原本就算到的");
   assert.deepEqual(B, ["K10", "K11", "K15", "K16"], "參與介面一和介面三；直屬零件只有葉乙");
   assert.deepEqual(C, ["K11", "K15"], "介面一沒有參與；介面三有");
-  assert.deepEqual(fmea("detailDesign", "組件"), ["K04", "K05", "K06", "K07", "K08", "K09", "K14"], "元件層自己的迴圈照舊");
+  assert.deepEqual(fmea("detailDesign", "組件"), ["K04", "K05", "K06", "K07", "K08", "K09", "K14", "K17"], "K14 只在元件層的迴圈算，K17 兩層都算");
   const members = layerMembers(f, ctx).subsystem.Risk.map(sn);
   for (const k of [...A, ...B, ...C]) assert.ok(members.includes(k), `${k} 在 FMEA 裡，也要在分層歸屬裡`);
-  assert.ok(!members.includes("K04") && !members.includes("K05"), "只屬於元件那一層的風險不會歸到次系統層");
+  assert.ok(!members.includes("K04") && !members.includes("K05") && !members.includes("K14"), "只屬於元件那一層的風險不會歸到次系統層");
 });
