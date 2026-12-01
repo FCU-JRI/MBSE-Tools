@@ -87,6 +87,7 @@
 @media (max-width: 860px) {
   .model-bar { padding-top: 18px; }
   .model-bar .ld-crumb { flex: 1 0 100%; flex-wrap: wrap; }
+  .canvas .ctx-menu, .canvas .canvas-panel { z-index: 11; } /* 右欄貼在下緣時，選單和面板要在它上面 */
   .ld-crumb > span { max-width: 100%; }
   .work:has(> .center > .model-bar) > .side.right { position: sticky; bottom: 0; z-index: 10; background: var(--bg); border-top: var(--stroke-hair) solid var(--line-strong); }
 }

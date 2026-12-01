@@ -70,8 +70,9 @@ export function bandBoxes(bands: Band[], boxes: Map<string, { x: number; y: numb
     const in_ = b.ids.map((id) => boxes.get(id)).filter((v) => v !== undefined);
     if (!in_.length) return [];
     const x = Math.min(...in_.map((v) => v.x)) - b.pad, y = Math.min(...in_.map((v) => v.y)) - b.head;
-    const w = Math.max(...in_.map((v) => v.x + v.w)) + b.pad - x, tw = Math.ceil(textWidth(b.label, 11.8, 7.4)) + 20; // 標題比框寬就把範圍撐到放得下
-    return [{ x, y, w: Math.max(w, tw), h: Math.max(...in_.map((v) => v.y + v.h)) + b.foot - y, label: b.label }];
+    const w = Math.max(...in_.map((v) => v.x + v.w)) + b.pad - x, wide = (t: string) => Math.ceil(textWidth(t, 11.8, 7.4)) + 20;
+    const label = wide(b.label) > w ? b.label.split("（")[0] : b.label; // 放不下就省略括號裡的說明，還是放不下才撐寬
+    return [{ x, y, w: Math.max(w, wide(label)), h: Math.max(...in_.map((v) => v.y + v.h)) + b.foot - y, label }];
   });
 }
 export const bandSvg = (b: BandBox, x: number, y: number, c: Palette): string =>
