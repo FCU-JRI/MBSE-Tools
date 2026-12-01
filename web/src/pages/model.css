@@ -4,8 +4,11 @@
 /* 名稱列、圖、原始碼都不把整頁撐寬（contain）：長的麵包屑先截短，按鈕放不下時換行，右欄才不會被推出畫面 */
 .model-bar, .model-main, .source-drawer { contain: inline-size; }
 .model-bar { flex-wrap: wrap; justify-content: flex-end; } /* 換行後按鈕仍靠右，「匯出」選單往左展開才不會出畫面 */
-.model-bar .ld-crumb { flex: 1 1 10rem; }
-.model-bar .ld-crumb + .grow { display: none; }
+/* 麵包屑、「切換圖」與「列表中」放在一起：麵包屑先截短或換行，選單一直緊跟在後面 */
+.model-where { flex: 1 1 16rem; min-width: 0; display: flex; align-items: center; gap: var(--space-2); }
+.model-where .ld-crumb { flex: 0 1 auto; }
+.model-where .tag { flex: none; }
+.model-where + .grow { display: none; }
 .model-bar .tbtn[aria-pressed="true"] { color: var(--ink); font-weight: 700; }
 .model-main { display: flex; flex: 1; min-height: 0; }
 .source-drawer { flex: none; height: 45%; min-height: 240px; display: flex; flex-direction: column; border-top: var(--stroke-hair) solid var(--line-strong); background: var(--bg); }
@@ -24,10 +27,34 @@
 /* 名稱列的「匯出 ▾」 */
 .export-menu { position: relative; }
 .export-menu .ctx-menu { position: absolute; right: 0; top: 100%; z-index: 20; min-width: 12rem; }
+.export-draft { display: flex; gap: var(--space-2); align-items: center; padding: 6px var(--space-3); }
 
 /* 右欄最下方的新增按鈕（MOD-14） */
 .inspector-new { border-top: var(--stroke-hair) solid var(--line-strong); }
 .inspector-new .btn { width: 100%; }
+
+/* 左欄依框架的層（MOD-02） */
+.model-layers { padding-top: var(--space-2); }
+.model-layer { padding: var(--space-1) 0; border-top: var(--stroke-hair) solid var(--line); }
+.model-layer:first-child { border-top: 0; }
+.model-layer .layer-row .tn { font-weight: 600; color: var(--ink); }
+.model-layer.now .layer-row .tn { font-weight: 700; }
+.layer-meta { display: flex; gap: var(--space-3); padding-left: calc(10px + var(--space-2)); min-height: 16px; }
+.layer-group { padding-top: var(--space-1); }
+.layer-group > .label { display: block; padding-top: var(--space-1); }
+.layer-warn, .layer-now { padding: 2px 0; }
+.loop-warn { margin: 0 0 var(--space-1); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.model-all { border-top: var(--stroke-hair) solid var(--line-strong); }
+.model-bar .model-pick { width: 1.8rem; padding-right: 0; flex: none; }
+
+/* 中間的類別列表 */
+.cat-list { flex: 1; min-width: 0; overflow: auto; padding: var(--space-4) var(--space-6); }
+.cat-list .section-head { display: flex; align-items: center; gap: var(--space-3); }
+.cat-list .grow { flex: 1; }
+.cat-table { width: 100%; border-collapse: collapse; margin-top: var(--space-3); }
+.cat-table th { text-align: left; font-weight: 500; font-size: 11px; color: var(--ink-faint); border-bottom: var(--stroke-hair) solid var(--line-strong); padding: 4px var(--space-2); }
+.cat-table td { border-bottom: var(--stroke-hair) solid var(--line); padding: 6px var(--space-2); vertical-align: top; cursor: pointer; }
+.cat-table tr:hover td, .cat-table tr[aria-selected="true"] td { background: var(--bg-raised, rgba(127,127,127,0.08)); }
 
 /* 左欄：產品架構樹（列用 .tree-row，這裡只排收合鈕與縮排） */
 .pt { padding-top: var(--space-3); contain: inline-size; } /* 窄螢幕左欄是滿版，長名稱截短，不把整頁撐寬 */
@@ -42,30 +69,54 @@
 
 /* 中間：層級圖。框、線、狀態標籤的畫法在 pages/model/svgString.ts（和匯出共用），這裡只有版面與操作 */
 .model-main .ld-scroll { flex: 1; min-width: 0; overflow: auto; padding: var(--space-3) var(--space-6) var(--space-8); }
-.ld-crumb { display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; overflow: hidden; min-width: 0; padding-left: var(--space-2); }
-.ld-crumb > span { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.ld-crumb > span > .faint { flex: none; }
-.ld-crumb .tbtn { display: block; align-content: center; margin: 0; padding: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ld-crumb [aria-current="page"] { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.ld-title { margin: var(--space-2) 0 var(--space-1); }
+/* 麵包屑：放不下就換行；上層太長才截短（短的一定完整），目前這一層用得到整行寬度 */
+.ld-crumb { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); white-space: nowrap; min-width: 0; padding: 2px 0 2px var(--space-2); }
+.ld-crumb > span { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
+.ld-crumb > .faint, .ld-crumb > span > .faint { flex: none; }
+.ld-crumb .tbtn { display: block; align-content: center; min-height: 24px; max-width: 11em; margin: 0; padding: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ld-crumb [aria-current="page"] { display: block; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+@media (pointer: coarse) { .ld-crumb .tbtn { min-height: 40px; } }
+.ld-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.ld-wait { padding: var(--space-4); }
+.ld-about { flex: none; max-height: 45vh; overflow-y: auto; border-bottom: var(--stroke-hair) solid var(--line); padding: 0 var(--space-4); }
+.ld-about-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); min-height: 36px; }
+.ld-about-head .tbtn { margin: 0; }
+.ld-title { margin: 0; flex: 1 1 12rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ld-note { margin: 0 0 var(--space-2); max-width: 95ch; }
-.ld-legend { display: flex; flex-wrap: wrap; gap: 6px var(--space-4); align-items: center; margin-bottom: var(--space-4); }
+.ld-said { flex: none; display: flex; align-items: center; gap: var(--space-3); padding: 2px var(--space-4); border-bottom: var(--stroke-hair) solid var(--line); }
+.ld-said p { margin: 0; flex: 1; min-width: 0; }
+.ld-legend { display: flex; flex-wrap: wrap; gap: 6px var(--space-4); align-items: center; margin-bottom: var(--space-2); }
 .ld-legend .sw { display: inline-block; width: 20px; height: 12px; border: var(--stroke-hair) solid var(--ink); vertical-align: -2px; margin-right: 6px; }
 .ld-legend .sw-in { border-style: dotted; } .ld-legend .sw-out { border-style: double; border-width: 3px; }
 .ld-legend .sw-table { border-style: dashed; } .ld-legend .sw-hi { border-width: var(--stroke-bold); }
-.ld-canvas { overflow-x: auto; }
-svg.ld { display: block; width: 100%; min-width: 1060px; height: auto; }
-.ld g.go { cursor: pointer; }
-.ld g.go:focus-visible, .ld .ld-add:focus-visible { outline: var(--stroke-bold) solid var(--focus); outline-offset: 2px; }
+/* 工具列：上面的選取與下面的復原、全覽、確認刪除、更多固定，放不下時只捲動中間的元素與關係。
+   真的太矮（中段縮到 64px 還放不下）時整個工具列才捲動，確認按鈕由 Diagram.tsx 捲進來。窄畫面橫排，照原本的整列捲動 */
+.tool-scroll > .tool-group:first-child { border-top: var(--stroke-hair) solid var(--line); }
+@media (min-width: 861px) {
+  .diagram > .toolbox { display: flex; flex-direction: column; }
+  .diagram > .toolbox > * { flex: none; }
+  .diagram > .toolbox > .tool-scroll { flex: 0 1 auto; min-height: 64px; overflow: hidden auto; scrollbar-width: thin; }
+}
+
+/* 刪除前的提醒：放在畫布左下角，緊鄰工具列的確認按鈕；工具列收合時也看得到。窄畫面工具列在畫布上方，提醒就放在畫布最上面 */
+.canvas-hint.removal-note { top: auto; bottom: var(--space-2); z-index: 7; max-width: calc(100% - 2 * var(--space-3)); padding: var(--space-1) var(--space-2); border: var(--stroke-hair) solid var(--line-strong); align-items: flex-start; pointer-events: none; }
+.canvas-hint.removal-note .tag { flex: none; }
+.removal-text { display: block; }
+.canvas .ctx-menu { max-height: calc(100% - 8px); overflow-y: auto; }
+.canvas .ctx-menu .removal-text { max-width: 15rem; white-space: normal; }
+
+/* 畫布上的層級圖：框用自己的畫法，線和操作沿用 style.css */
 .ld .n.is-sel { stroke-width: 2; }
-.ld g.sel { filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.55)); }
-@media (prefers-color-scheme: light) { .ld g.sel { filter: none; } }
-.ld .pz-ring { fill: none; stroke-width: 2; }
-.ld .ld-edges { pointer-events: none; }
-.ld .ld-add { cursor: pointer; }
-.ld .ld-add rect { fill: transparent; }
-.ld .ld-add text { font-size: 10px; font-weight: 500; letter-spacing: 0.14em; fill: var(--ink-muted); }
-.ld .ld-add:hover text { fill: var(--ink); }
+.node-go { position: absolute; right: 6px; bottom: -20px; z-index: 4; height: 22px; padding: 0 6px; border: var(--stroke-hair) solid var(--ink); border-radius: 0; background: var(--bg); color: var(--ink); font: 500 10.5px/1 var(--font-sans); white-space: nowrap; cursor: pointer; pointer-events: all; }
+.node-go:hover { background: var(--ink); color: var(--on-ink); }
+.node-go:focus-visible { outline: var(--stroke-bold) solid var(--focus); outline-offset: 2px; }
+@media (pointer: coarse) { .node-go { height: 36px; bottom: -34px; padding: 0 10px; font-size: 12px; } }
+.react-flow__edge.faint:not(.selected):not(:hover) .react-flow__edge-path { stroke-opacity: 0.45; }
+.react-flow__edge.faint .react-flow__edge-textbg { fill: var(--bg); }
+.react-flow__edge.faint .react-flow__edge-text { fill: var(--ink-muted); }
+.react-flow__edge.bad .react-flow__edge-textbg { fill: var(--danger); }
+.react-flow__edge.bad .react-flow__edge-text { fill: var(--on-danger); font-weight: 700; }
+.pt-custom { margin-top: var(--space-4); }
 
 /* 元素說明頁 */
 .ep { max-width: 960px; padding-top: var(--space-3); }
@@ -78,7 +129,12 @@ svg.ld { display: block; width: 100%; min-width: 1060px; height: auto; }
 /* 窄螢幕（欄位上下堆疊）：麵包屑自己一行並可換行，上方讓開左欄的收合鈕；右欄貼在畫面下緣，點元素就看得到、關得掉 */
 @media (max-width: 860px) {
   .model-bar { padding-top: 18px; }
-  .model-bar .ld-crumb { flex: 1 0 100%; flex-wrap: wrap; }
+  .model-bar .model-where { flex: 1 0 100%; } .model-where .ld-crumb { flex-wrap: wrap; }
+  .tool-scroll { display: contents; }
+  .tool-scroll > .tool-group:first-child { border-top: 0; border-left: var(--stroke-hair) solid var(--line); }
+  .tool-ask { scroll-margin-bottom: calc(42vh + 6.5rem); scroll-margin-right: 8rem; } /* 讓開貼在下緣的右欄（最高 40vh）和畫布最上面的提醒；右邊留位置給「更多」 */
+  .canvas-hint.removal-note { top: var(--space-2); bottom: auto; }
+  .canvas .ctx-menu, .canvas .canvas-panel { z-index: 11; } /* 右欄貼在下緣時，選單和面板要在它上面 */
   .ld-crumb > span { max-width: 100%; }
   .work:has(> .center > .model-bar) > .side.right { position: sticky; bottom: 0; z-index: 10; background: var(--bg); border-top: var(--stroke-hair) solid var(--line-strong); }
 }

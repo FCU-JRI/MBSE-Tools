@@ -7,7 +7,7 @@
 - `model/*.sysml`：專案模型。根套件必須是 `Project`。
 - `lib/JRI.sysml`：JRI 元模型庫（依 NASA-HDBK-1009A 與 AEAS-EXB-REG-1001）。不要修改；要改請到工具的儲存庫提出。
 - `lib/shared-*.sysml`：跨專案的共用元件庫。不要在專案內修改。
-- `project.json`、`pm.json`、`sim.json`：節點與簽核、時程成本、模擬參數與結果（舊專案可能還有 `layout.json`，是舊版圖的版面，已不使用）。由工具維護，不要手動修改。
+- `project.json`、`pm.json`、`sim.json`、`layout.json`、`diagrams.json`：節點與簽核、時程成本、模擬參數與結果、圖上框的位置、自訂圖與草稿標註。由工具維護，不要手動修改（裡面可能還有舊版圖的資料，要留著）。
 
 ## 建模規則
 

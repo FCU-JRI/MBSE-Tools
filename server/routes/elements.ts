@@ -52,7 +52,7 @@ function planRelation(before: An, kind: string, from: Element | undefined, to: E
     let target = to;
     if (/Definition$/.test(to.kind)) {
       const usage = before.elements.find((e) => e.kind === "PartUsage" && e.typeIds.includes(to.id));
-      if (!usage) throw new store.UserError(`「${to.name}」還沒有放進系統的結構，無法分配。請先到結構分解圖把它加為某個系統的零件。`);
+      if (!usage) throw new store.UserError(`「${to.name}」還沒有放進系統的結構，無法分配。請先在模型頁用「組成」把它加為某個系統的零件。`);
       target = usage;
     }
     // 零件若定義在某個系統定義裡，從外面無法直接引用，所以把分配寫進那個定義的主體
@@ -422,7 +422,7 @@ export function mount(app: Express): void {
     if (el.kind === "PartDefinition") {
       const def = el;
       const uses = before.elements.filter((u) => u.kind === "PartUsage" && u.typeIds.includes(def.id) && find(before, u.owner)?.kind === "PartDefinition");
-      if (uses.length > 1) throw new store.UserError(`「${def.name}」被 ${uses.length} 個系統定義當成零件，請在結構分解圖上逐條修改組成線。`);
+      if (uses.length > 1) throw new store.UserError(`「${def.name}」被 ${uses.length} 個系統定義當成零件，請在模型頁的圖上逐條修改組成線。`);
       if (!target) {
         if (!uses.length) return res.json({ saved: true, selected: def.id, ...(await view(id)) });
         const u = uses[0];

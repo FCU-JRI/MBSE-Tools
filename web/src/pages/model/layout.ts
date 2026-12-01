@@ -13,12 +13,22 @@ export interface DNode {
   def?: boolean; frame?: boolean; badge?: [string, string] | null; blocks?: Block[]; caption?: string[]; go?: Go; el?: string;
   /** 設計示意這一版的 CAD（@CadLink）：圖片網址就畫縮圖，其他給連結 */
   cad?: { url: string; version: string; image: boolean };
+  /** 工具產生的框（〔表〕比較等）：沒有自己的模型元素，畫布上只能移動與跳轉，不能選取、連線或刪除 */
+  tool?: boolean;
+  /** 工具框存位置用的代號：不能用陣列順序，多一版或少一版才不會對錯框 */
+  key?: string;
+  /** 這個框代表的零件使用（同一個定義在一張圖出現好幾次時用來分辨） */
+  use?: string;
 }
 export interface DEdge {
+  /** 這條線代表的元素（介面） */
+  el?: string;
+  /** 畫布上兩端在同一邊、從框外繞過去的線：哪一邊、第幾條（錯開用） */
+  loop?: [Side, number];
   f?: string; t?: string; fs?: Side; ts?: Side; fo?: number; to?: number; k: "rel" | "flow" | "derive" | "trace" | "fb" | "comp" | "iface" | "satisfy" | "dep";
   label?: string; pts?: [number, number][]; mx?: number; my?: number; bad?: boolean; /** 「不一致」放在標籤上面（右邊放不下時） */ over?: boolean; lx?: number; ly?: number; la?: "start" | "middle" | "end";
 }
-type Side = "l" | "r" | "t" | "b";
+export type Side = "l" | "r" | "t" | "b";
 /** 區帶右上角的「新增」：要新增的類別（右欄打開新增表單） */
 export interface Add { label: string; category: string }
 export interface Zone { y: number; h: number; label: string; add?: Add[] }
@@ -113,7 +123,7 @@ export function box(M: Model, e: U, x: number, y: number, w: number, o: { tone?:
       if (e.from.length) L.push(clip("← «derive» " + e.from.map(name).join("、"), w)); if (e.basis.length) L.push(clip("#basis " + e.basis.map(name).join("、"), w));
       n.badge = stBadge(e.st); break;
     case "alt": n.kw = `«variation ${e.vkind || "part"} def» ${e.sn}`; n.def = true; e.variants.forEach((v) => L.push(clip((v.picked ? "✓ " : "✗ ") + v.name, w))); break;
-    case "trade": n.kw = "〔表〕方案比較 " + e.sn; n.tone = "table"; n.go = { table: "trade" };
+    case "trade": n.kw = "〔表〕方案比較 " + e.sn; n.tone = "table"; n.tool = true; n.go = { table: "trade" };
       e.variants.forEach((v) => { const t0 = tradeTotal(e, v, false), t1 = Object.keys(v.adj).length ? tradeTotal(e, v, true) : null; L.push(clip(`${v.name}：${fmt(t0)}${t1 != null ? " → " + fmt(t1) : ""}`, w)); });
       if (e.merged.length) L.push(clip("歸併 " + e.merged.map(name).join("、"), w)); break;
     case "risk": { n.kw = "〔表〕風險 " + e.sn; n.tone = "table"; n.go = { table: "fmea" }; const s0 = score(e.L, e.C), s1 = score(e.L2, e.C2); L.push(`分數 ${s0 ?? "?"} → ${s1 ?? "?"}　${e.state}`); W("緩解：" + e.mitig, 2); break; }
@@ -174,10 +184,10 @@ function loopBand(M: Model, y0: number, els: U[], ctx: Ctx) {
   if (tpms.length) {
     const tl = tpms.map((t) => { const cur = t.vals[t.vals.length - 1]; const ok = tpmOk(t); return clip(`${label(t)}${t.name} ${cur ? `${cur.v}（${GATE_ZH[cur.gate]}）` : "—"}／${fmt(t.thr)} ${t.unit} ${ok == null ? "" : ok ? "✓" : "✗"}`, 190); });
     push({ id: "tpm", x: 835, y: y0, w: 190, kw: "«attribute» #tpm", name: "TPM", lines: tl, tone: "build", go: { table: "params" } });
-    if (nD) edges.push({ k: "rel", pts: [[nD.x + nD.w, y0 + TOP], [835, y0 + TOP]], label: "定 TPM" });
+    if (nD) edges.push({ k: "rel", f: nD.id, t: "tpm", pts: [[nD.x + nD.w, y0 + TOP], [835, y0 + TOP]], label: "定 TPM" });
   }
   column(confs, 1045, y0, 140, 12, (e, x, y, w) => box(M, e, x, y, w)).nodes.forEach(push);
-  if (nA && nT) edges.push({ k: "rel", pts: [[nA.x + nA.w, y0 + TOP], [nT.x, y0 + TOP]], label: "評分" });
+  if (nA && nT) edges.push({ k: "rel", f: nA.id, t: nT.id, pts: [[nA.x + nA.w, y0 + TOP], [nT.x, y0 + TOP]], label: "評分" });
   // 方案 → 各風險共用一條主幹；各風險 → 決策依序錯開，箭頭不擠在一起
   const step = nD ? Math.min(24, (nodeH(nD) - TOP - 40) / Math.max(1, rc.nodes.length)) : 0;
   rc.nodes.forEach((n, i) => {
@@ -188,9 +198,9 @@ function loopBand(M: Model, y0: number, els: U[], ctx: Ctx) {
   rc.nodes.filter((n) => fixApplies(M.U.get(n.id)!)).forEach((n, i) => {
     if (!nA) return;
     const [x1, y1] = anchor(n, "l", 0.8), bx = nA.x + 34 + i * Math.min(40, 180 / Math.max(1, rc.nodes.length)), abot = nA.y + nodeH(nA);
-    if (y1 > abot + 8) edges.push({ k: "fb", pts: [[x1, y1], [bx, y1], [bx, abot]], label: i === 0 ? "回頭修正" : "", lx: bx - 6, ly: y1 - 6, la: "end" });
+    if (y1 > abot + 8) edges.push({ k: "fb", f: n.id, t: nA.id, loop: ["l", i], pts: [[x1, y1], [bx, y1], [bx, abot]], label: i === 0 ? "回頭修正" : "", lx: bx - 6, ly: y1 - 6, la: "end" });
   });
-  if (nT && nD) edges.push({ k: "rel", pts: [[nT.x + nT.w, y0 + TOP], [nD.x, y0 + TOP]] });
+  if (nT && nD) edges.push({ k: "rel", f: nT.id, t: nD.id, pts: [[nT.x + nT.w, y0 + TOP], [nD.x, y0 + TOP]] });
   const R2 = designRow(M, bottom + 50, els, ctx, { nT, nD, risks: rc.nodes });
   nodes.push(...R2.nodes); edges.push(...R2.edges);
   return { nodes, edges, bottom: Math.max(bottom, R2.bottom), dec: nD, adopt: R2.adopt ?? nD };
@@ -212,12 +222,12 @@ function designRow(M: Model, y: number, els: U[], ctx: Ctx, k: { nT: DNode | nul
   // 只算兩種提交（Mars 2026-11-27）：寫入了本層定義或組成零件的 CAD 版本（@CadLink），或修改說明以「設計：」開頭且改到本層
   const layerKeys = owner ? [owner, ...owner.kids.map((c) => M.U.get(c)!).filter(Boolean)].flatMap(keys) : [];
   const mine = owner && ctx.live ? ctx.live.iterations.filter((it) => it.cad.some((c) => layerKeys.includes(c.part)) || (it.marked && it.touched.some((k) => layerKeys.includes(k)))).slice(-5) : [];
-  type It = { id: string; ver: string; title: string; cap: string; touched: string[]; go: Go; rid: string; cad?: { url: string; version: string } };
+  type It = { id: string; key: string; ver: string; title: string; cap: string; touched: string[]; go: Go; rid: string; cad?: { url: string; version: string } };
   const its: It[] = mine.length
-    ? mine.map((it, i) => ({ id: `it${i}`, ver: `v${i + 1}`, title: `${it.date.slice(0, 10)} ${it.commit}`, cap: it.message, touched: it.touched, go: { el: owner!.el.id } as Go, rid: it.commit,
+    ? mine.map((it, i) => ({ id: `it${i}`, key: `it:${it.commit}`, ver: `v${i + 1}`, title: `${it.date.slice(0, 10)} ${it.commit}`, cap: it.message, touched: it.touched, go: { el: owner!.el.id } as Go, rid: it.commit,
         cad: it.cad.filter((c) => layerKeys.includes(c.part)).pop() }))
-    : [{ id: "it0", ver: "v1", title: "初始提案", cap: picked ? "選定 " + picked : "還沒有選定", touched: [], go: { el: alt.el.id } as Go, rid: "" },
-      ...fixes.map((r, i) => ({ id: `it${i + 1}`, ver: `v${i + 2}`, title: `${label(r)}修正後`, cap: r.fix, touched: [] as string[], go: { el: r.el.id } as Go, rid: r.sn, txt: r.fix }))];
+    : [{ id: "it0", key: "it:first", ver: "v1", title: "初始提案", cap: picked ? "選定 " + picked : "還沒有選定", touched: [], go: { el: alt.el.id } as Go, rid: "" },
+      ...fixes.map((r, i) => ({ id: `it${i + 1}`, key: `it:${r.id}`, ver: `v${i + 2}`, title: `${label(r)}修正後`, cap: r.fix, touched: [] as string[], go: { el: r.el.id } as Go, rid: r.sn, txt: r.fix }))];
   // 目前這一版的 CAD：本層定義上的 @CadLink（沒有就看版本紀錄裡最後寫入的）
   const curCad = owner?.el.attrs.cadUrl ? { url: owner.el.attrs.cadUrl, version: owner.el.attrs.cadVersion ?? "" } : undefined;
   if (its.length && curCad) its[its.length - 1].cad = curCad;
@@ -231,17 +241,17 @@ function designRow(M: Model, y: number, els: U[], ctx: Ctx, k: { nT: DNode | nul
     const last = i === n - 1;
     const txt = (it as It & { txt?: string }).txt ?? "";
     const changed = (b: { id: string; sn: string; name: string }) => keys(b).some((k) => it.touched.includes(k)) || (mine.length > 0 && fixTargets.has(b.id) && keys(b).some((k) => it.touched.includes(k))) || hit(txt, b);
-    nodes.push({ id: it.id, x: 24 + i * (w + gap), y, w, hfix: h, kw: `設計示意 ${it.ver}${last ? "（目前）" : ""}${mine.length ? "・版本紀錄" : ""}`, name: it.title, lines: [],
+    nodes.push({ id: it.id, key: it.key, x: 24 + i * (w + gap), y, w, hfix: h, kw: `設計示意 ${it.ver}${last ? "（目前）" : ""}${mine.length ? "・版本紀錄" : ""}`, name: it.title, lines: [],
       blocks: base.map((b) => ({ name: b.name, sub: last ? b.sub : "", hi: changed(b) })), caption: caps[i], tone: last ? "build" : "in", go: it.go,
       ...(it.cad ? { cad: { ...it.cad, image: /\.(png|jpe?g|gif|svg|webp)(\?|$)/i.test(it.cad.url) } } : {}) });
-    if (i) edges.push({ k: "flow", pts: [[24 + i * (w + gap) - gap, y + TOP], [24 + i * (w + gap), y + TOP]], label: it.rid });
+    if (i) edges.push({ k: "flow", f: its[i - 1].id, t: it.id, pts: [[24 + i * (w + gap) - gap, y + TOP], [24 + i * (w + gap), y + TOP]], label: it.rid });
   });
   const rowsC = calcRows(M, els, ctx);
   const cn: DNode = { id: "calc", x: 1185 - calcW, y, w: calcW, kw: ctx.live ? "«calc» 計算（計算引擎＋模型值）" : "«calc» 計算（帶入模型值）", name: "計算與判定", lines: calcLines(rowsC, calcW), tone: "build", badge: calcBadge(rowsC), go: { table: "formula" } };
   nodes.push(cn);
   const src = k.risks.length ? k.risks[k.risks.length - 1] : k.nT;
   if (src) edges.push({ f: src.id, fs: "b", t: "it0", ts: "t", k: "rel", label: "是否解決 → CAD／示意", my: y - 28 });
-  edges.push({ k: "flow", pts: [[24 + n * (w + gap) - gap, y + TOP], [cn.x, y + TOP]], label: "帶入" });
+  edges.push({ k: "flow", f: its[n - 1].id, t: cn.id, pts: [[24 + n * (w + gap) - gap, y + TOP], [cn.x, y + TOP]], label: "帶入" });
   if (k.nD) edges.push({ f: "calc", fs: "t", fo: 0.15, t: k.nD.id, ts: "b", to: 0.5, k: "rel", label: "是否符合需求", my: y - 14 });
   return { nodes, edges, bottom: y + Math.max(h, nodeH(cn)), adopt: cn as DNode | null };
 }
@@ -337,12 +347,17 @@ function archBand(M: Model, y0: number, ownerId: string, decNode: DNode | null, 
   const ol = [`mass = ${fmt(ow.mass)} [kg]（配額 ${fmt(ow.alloc)}）`, ...ext.map((f) => clip(`port ${f.sn} ${f.a === ownerId ? "→ " + nm(f.b) : "← " + nm(f.a)}（${f.name}）`, 360))];
   const on = box(M, ow, 420, y0, 360, { lines: ol }); on.def = true; on.kw = "«part def» " + ow.sn; on.go = { el: ow.el.id };
   nodes.push(on);
-  const py = y0 + nodeH(on) + 56, n = ch.length || 1, gap = 18, w = Math.min(230, (1150 - (n - 1) * gap) / n), x0 = 600 - (n * w + (n - 1) * gap) / 2;
-  const row = ch.map((p, i) => box(M, p, x0 + i * (w + gap), py, w));
+  const py = y0 + nodeH(on) + 56, n = ch.length || 1, gap = 18, w = Math.max(60, Math.min(230, (1150 - (n - 1) * gap) / n)), x0 = 600 - (n * w + (n - 1) * gap) / 2;
+  const row = ch.map((p, i) => ({ ...box(M, p, x0 + i * (w + gap), py, w), use: ow.uses[ow.kids.indexOf(p.id)] }));
+  // 同一個定義有好幾個零件：每個框的代號不能重複，各自記住自己的零件使用
+  row.forEach((r, i) => {
+    const before = ch.slice(0, i).filter((p) => p.id === ch[i].id).length;
+    if (before || ch[i].id === ownerId) { r.id += `#${before + 1}`; r.use = ow.uses.filter((_, j) => ow.kids[j] === ch[i].id)[before]; }
+  });
   const rh = Math.max(40, ...row.map(nodeH)); row.forEach((r) => (r.hfix = rh)); nodes.push(...row);
   row.forEach((r) => edges.push({ f: on.id, fs: "b", t: r.id, ts: "t", k: "comp", my: py - 24 }));
   if (decNode) edges.push({ f: (adoptNode ?? decNode).id, fs: "b", fo: 0.5, t: on.id, ts: "t", to: 0.15, k: "rel", label: "採用 " + (M.U.get(decNode.id)?.sn ?? ""), my: y0 - 18 });
-  const R = new Map(row.map((r) => [r.id, r]));
+  const R = new Map([...row].reverse().map((r) => [r.el!, r])); // 介面只知道定義：接到第一個零件
   const inner = ifs.filter((f) => f.a && f.b && R.has(f.a) && R.has(f.b)), ends = inner.map((f) => ({ a: R.get(f.a!)!, b: R.get(f.b!)! })), xs = portXs(ends);
   const lanes = inner.map((f, i) => ({ f, ...ends[i], ...xs[i], bad: f.params.some((p) => !p.ok) }))
     .sort((p, q) => Math.abs(p.xa - p.xb) - Math.abs(q.xa - q.xb)); // 短的走上面，少跨過別條
@@ -366,7 +381,7 @@ function archBand(M: Model, y0: number, ownerId: string, decNode: DNode | null, 
       start = g.x + (g.w - textW(shown, 10)) / 2;
       if (over) lane += 22;
     }
-    edges.push({ k: "iface", bad, over, pts: [[xa, a.y + rh], [xa, lane], [xb, lane], [xb, b.y + rh]], label: shown, lx: start, ly: lane - 6, la: "start" });
+    edges.push({ k: "iface", el: f.el.id, f: a.id, t: b.id, loop: ["b", i], bad, over, pts: [[xa, a.y + rh], [xa, lane], [xb, lane], [xb, b.y + rh]], label: shown, lx: start, ly: lane - 6, la: "start" });
     lane += 28;
   });
   return { nodes, edges, bottom: lane };
@@ -414,7 +429,7 @@ export function specL2(M: Model, live: Live | null = null): Spec {
   const inp: DNode = { id: "in", x: 835, y: (() => { const t = L.nodes.find((n) => n.id === "tpm"); return t ? t.y + nodeH(t) + 24 : 56; })(), w: 190, kw: "上一層", name: "任務需求", lines: mrs.map((m) => clip(`${label(m)}${m.text || m.name}`, 190)), tone: "in", go: { view: "L1" } };
   nodes.push(inp);
   const loopBottom = Math.max(L.bottom, inp.y + nodeH(inp)) + 24;
-  const ay = loopBottom + 60, aw = Math.min(172, (1150 - (acts.length - 1) * 40) / Math.max(1, acts.length)), ag = acts.length > 1 ? (1150 - acts.length * aw) / (acts.length - 1) : 0;
+  const ay = loopBottom + 60, aw = Math.max(60, Math.min(172, (1150 - (acts.length - 1) * 40) / Math.max(1, acts.length))), ag = acts.length > 1 ? (1150 - acts.length * aw) / (acts.length - 1) : 0;
   const an = acts.map((e, i) => box(M, e, 24 + i * (aw + Math.max(8, ag)), ay, aw));
   const ah = Math.max(40, ...an.map(nodeH)); an.forEach((n) => (n.hfix = ah)); nodes.push(...an);
   for (let i = 0; i < an.length - 1; i++) edges.push({ f: an[i].id, fs: "r", t: an[i + 1].id, ts: "l", k: "flow", label: i === 0 ? "then" : "" });
@@ -431,9 +446,9 @@ export function specL2(M: Model, live: Live | null = null): Spec {
   nodes.push(...sn);
   for (const [list, y, dir] of [[fwd, sy, -1], [back, sy + sh, 1]] as const) {
     const xs = portXs(list.map((t) => ({ a: sn[t.i], b: sn[t.j] })), 40);
-    [...xs].sort((p, q) => Math.abs(p.xa - p.xb) - Math.abs(q.xa - q.xb)).forEach(({ xa, xb }, n) => {
+    xs.map((x, i) => ({ ...x, f: sn[list[i].i].id, t: sn[list[i].j].id })).sort((p, q) => Math.abs(p.xa - p.xb) - Math.abs(q.xa - q.xb)).forEach(({ xa, xb, f, t }, n) => {
       const ly = y + dir * (14 + n * LANE);
-      edges.push({ k: "flow", pts: [[xa, y], [xa, ly], [xb, ly], [xb, y]] });
+      edges.push({ k: "flow", f, t, loop: [dir < 0 ? "t" : "b", n], pts: [[xa, y], [xa, ly], [xb, ly], [xb, y]] });
     });
   }
   return { label: "第 2 層　任務剖面", nodes, edges, zones: [
@@ -454,7 +469,7 @@ export function specArch(M: Model, k: string, live: Live | null = null): Spec {
   nodes.push(inp);
   const G = grid(reqs, 286, 56, 4, 216, 12, 22, (e, x, y, w) => box(M, e, x, y, w));
   nodes.push(...G.nodes);
-  if (G.nodes[0]) edges.push({ k: "derive", pts: [[286, 56 + TOP], [214, 56 + TOP]], label: "«derive»" });
+  if (G.nodes[0]) edges.push({ k: "derive", f: G.nodes[0].id, t: "in", pts: [[286, 56 + TOP], [214, 56 + TOP]], label: "«derive»" });
   const rb = Math.max(G.bottom, inp.y + nodeH(inp)) + 20;
   const L = loopBand(M, rb + 56, els, { owner: v.owner!, live, blocks: () => ow.kids.map((c) => M.U.get(c)!).filter(Boolean).map((c) => ({ id: c.id, sn: c.sn, name: c.name, sub: c.mass != null ? c.mass.toFixed(2) + " kg" : "" })) });
   nodes.push(...L.nodes); edges.push(...L.edges);
@@ -481,13 +496,16 @@ export function viewStats(M: Model, k: string) {
 /** 模型地圖：一層一列，系統 → 次系統 → 元件，點框打開那一層。列距依框高算。 */
 export function specMap(M: Model): Spec {
   const nodes: DNode[] = [], edges: DEdge[] = [], zones: Zone[] = [], W = 230, X0 = 600 - W / 2 + 30;
-  const mk = (id: string, k: string, x: number, kw: string, name: string, tone: Tone, extra: string[] = []): DNode => {
-    const s = viewStats(M, k); return { id, x, y: 0, w: W, kw, name, lines: [...s.lines, ...extra], tone, badge: s.badge, go: { view: k } };
+  const mk = (id: string, k: string, x: number, kw: string, name: string, tone: Tone, extra: string[] = [], el?: string, use?: string): DNode => {
+    const s = viewStats(M, k); return { ...(el ? { el } : {}), ...(use ? { use } : {}), id, x, y: 0, w: W, kw, name, lines: [...s.lines, ...extra], tone, badge: s.badge, go: { view: k } };
   };
   const mass = (u: U) => `質量 ${fmt(u.mass)}／配額 ${fmt(u.alloc)} kg`;
-  const subs = M.systems.flatMap((s) => M.drillKids(s.id).map((p) => [s, p] as const));
+  // 同一個定義放進好幾個上層時，每一處都有一個框；代號不能重複，所以後面的加上序號，並記住自己的零件使用
+  const nth = new Map<string, number>(), uid = (id: string) => { const n = (nth.get(id) ?? 0) + 1; nth.set(id, n); return n > 1 ? `${id}#${n}` : id; };
+  const drill = (p: U) => p.kids.flatMap((c, i) => (M.V.has(viewKeyOfPart(c)) ? [{ u: M.U.get(c)!, use: p.uses[i] }] : []));
+  const subs = M.systems.flatMap((sys) => drill(sys).map(({ u, use }) => ({ sys, p: u, use, id: uid("b:" + u.id) })));
   const n = Math.max(1, subs.length), gap = 34, x0 = 600 - (n * W + (n - 1) * gap) / 2 + 30;
-  const subX = new Map<string, number>(); subs.forEach(([, p], i) => subX.set(p.id, x0 + i * (W + gap)));
+  const subX = new Map<string, number>(); subs.forEach((b, i) => subX.set(b.id, x0 + i * (W + gap)));
   // 一列：上緣髮絲線與標題，下面放這一層的框；stack 是同一欄往下疊的框（同一次系統的元件）
   let y = 0;
   const row = (label: string, items: DNode[], stack?: DNode[][]) => {
@@ -502,19 +520,20 @@ export function specMap(M: Model): Spec {
   row("第 2 層　任務剖面", [mk("m2", "L2", X0, "任務剖面", "剖面候選 → 節點與模式", "build")]);
   edges.push({ f: "m1", fs: "b", t: "m2", ts: "t", k: "flow", label: "任務需求" });
   row("第 3 層　系統", M.systems.map((s, si) => {
-    const xs = M.drillKids(s.id).map((p) => subX.get(p.id)!);
+    const xs = subs.filter((b) => b.sys === s).map((b) => subX.get(b.id)!);
     const cx = xs.length ? (Math.min(...xs) + Math.max(...xs) + W) / 2 - W / 2 : X0 + si * (W + gap);
     edges.push({ f: "m2", fs: "b", t: "s:" + s.id, ts: "t", k: "flow", label: "剖面產出" });
-    return mk("s:" + s.id, viewKeyOfPart(s.id), cx, "«part def» " + s.sn, s.name, "out", [mass(s)]);
+    return mk("s:" + s.id, viewKeyOfPart(s.id), cx, "«part def» " + s.sn, s.name, "out", [mass(s)], s.id);
   }));
-  row("第 4 層　次系統", subs.map(([s, p]) => {
+  row("第 4 層　次系統", subs.map(({ sys, p, use, id }) => {
     const others = p.kids.filter((c) => !M.V.has(viewKeyOfPart(c))).length;
-    edges.push({ f: "s:" + s.id, fs: "b", t: "b:" + p.id, ts: "t", k: "comp" });
-    return mk("b:" + p.id, viewKeyOfPart(p.id), subX.get(p.id)!, "«part» " + p.sn, p.name, "out", [mass(p), `其他零件 ${others} 個`]);
+    edges.push({ f: "s:" + sys.id, fs: "b", t: id, ts: "t", k: "comp" });
+    return mk(id, viewKeyOfPart(p.id), subX.get(id)!, "«part» " + p.sn, p.name, "out", [mass(p), `其他零件 ${others} 個`], p.id, use);
   }));
-  row("第 5 層　元件", [], subs.map(([, p]) => M.drillKids(p.id).map((c) => {
-    edges.push({ f: "b:" + p.id, fs: "b", t: "c:" + c.id, ts: "t", k: "comp" });
-    return mk("c:" + c.id, viewKeyOfPart(c.id), subX.get(p.id)!, "«part» " + c.sn, c.name, "out", [mass(c)]);
+  row("第 5 層　元件", [], subs.map(({ p, id }) => drill(p).map(({ u: c, use }) => {
+    const cid = uid("c:" + c.id);
+    edges.push({ f: id, fs: "b", t: cid, ts: "t", k: "comp" });
+    return mk(cid, viewKeyOfPart(c.id), subX.get(id)!, "«part» " + c.sn, c.name, "out", [mass(c)], c.id, use);
   })));
   return { label: "模型地圖", nodes, edges, zones };
 }

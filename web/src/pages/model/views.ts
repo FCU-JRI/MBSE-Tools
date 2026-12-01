@@ -18,7 +18,7 @@ export interface U {
   L: number | null; C: number | null; L2: number | null; C2: number | null; mitig: string; fix: string; state: string; targets: string[];
   chosen: string; by: string; on: string; gate: "ok" | "hold"; holdWhy: string;
   vals: { gate: string; v: number }[]; thr: number | null; dir: "le" | "ge"; unit: string; req: string | null;
-  alloc: number | null; mass: number | null; owner: string; parent: string | null; kids: string[];
+  alloc: number | null; mass: number | null; owner: string; parent: string | null; kids: string[]; /** 和 kids 對應的零件使用（同一個定義可以用好幾次） */ uses: string[];
   a: string | null; b: string | null; params: Param[]; type: string; agreeA: string; agreeB: string;
   seq: number; next: string | null; transitions: { to: string; on: string }[];
   stakeholder: string | null; actors: string[]; concerns: string[]; abnormal: boolean;
@@ -52,7 +52,7 @@ function blank(e: Element, kind: UKind, layer: number): U {
     id: e.id, sn: e.shortName ?? "", kind, layer, name: e.name, text: e.doc ?? "", why: e.attrs.why ?? "", judge: e.attrs.judge ?? "", el: e,
     from: [], basis: [], sat: null, expr: "", st: null, variants: [], vkind: "", crit: [], alt: null, merged: [], dec: null, sens: "",
     L: null, C: null, L2: null, C2: null, mitig: "", fix: "", state: "", targets: [], chosen: "", by: "", on: "", gate: "ok", holdWhy: "",
-    vals: [], thr: null, dir: "le", unit: "", req: null, alloc: null, mass: null, owner: "", parent: null, kids: [],
+    vals: [], thr: null, dir: "le", unit: "", req: null, alloc: null, mass: null, owner: "", parent: null, kids: [], uses: [],
     a: null, b: null, params: [], type: "", agreeA: "", agreeB: "", seq: 0, next: null, transitions: [],
     stakeholder: null, actors: [], concerns: [], abnormal: false, moe: null,
   };
@@ -71,12 +71,22 @@ export function buildModel(view: View): Model {
   // 零件定義與組成
   const defs = els.filter((e) => e.kind === "PartDefinition" && ["System", "Subsystem", "Component"].includes(e.category ?? ""));
   const defIds = new Set(defs.map((d) => d.id));
-  const childDefs = (d: Element) => els.filter((x) => x.owner === d.id && x.kind === "PartUsage").map((x) => x.typeIds.find((t) => defIds.has(t))).filter((t): t is string => !!t);
+  const childUses = (d: Element) => els.flatMap((x) => { const t = x.owner === d.id && x.kind === "PartUsage" ? x.typeIds.find((y) => defIds.has(y)) : undefined; return t ? [{ use: x.id, def: t }] : []; });
+  const kidsOf = new Map(defs.map((d) => [d.id, childUses(d)]));
+  // 上層關係不能繞回自己（模型允許組成繞一圈）：會繞回來的那幾條最後才看，類別高的當上層，接上去會成圈的就不算。kids 照樣列出，只有 parent 斷開。
+  const reaches = (from: string, to: string) => { const seen = new Set<string>(), todo = [from]; while (todo.length) { const x = todo.pop()!; if (x === to) return true; if (seen.has(x)) continue; seen.add(x); todo.push(...(kidsOf.get(x) ?? []).map((k) => k.def)); } return false; };
   const parentOf = new Map<string, string>();
-  for (const d of defs) for (const c of childDefs(d)) if (!parentOf.has(c)) parentOf.set(c, d.id);
+  const links = defs.flatMap((d) => kidsOf.get(d.id)!.map((k) => ({ d: d.id, c: k.def, rank: ["System", "Subsystem", "Component"].indexOf(d.category ?? ""), loop: false })));
+  for (const l of links) l.loop = reaches(l.c, l.d);
+  for (const l of [...links.filter((x) => !x.loop), ...links.filter((x) => x.loop).sort((x, y) => x.rank - y.rank)]) {
+    if (parentOf.has(l.c)) continue;
+    let top: string | undefined = l.d;
+    while (top && top !== l.c) top = parentOf.get(top);
+    if (top !== l.c) parentOf.set(l.c, l.d);
+  }
   for (const d of defs) {
     const u = put(blank(d, "part", d.category === "System" ? 3 : d.category === "Subsystem" ? 4 : 5));
-    u.parent = parentOf.get(d.id) ?? null; u.kids = childDefs(d); u.mass = num(d.attrs.mass); u.alloc = num(d.attrs.massBudget ?? d.attrs.massLimit); u.owner = d.attrs.owner ?? "";
+    u.parent = parentOf.get(d.id) ?? null; u.kids = kidsOf.get(d.id)!.map((k) => k.def); u.uses = kidsOf.get(d.id)!.map((k) => k.use); u.mass = num(d.attrs.mass); u.alloc = num(d.attrs.massBudget ?? d.attrs.massLimit); u.owner = d.attrs.owner ?? "";
   }
   // 零件的層＝它自己那張圖的層：最上層依類別（系統 3、次系統 4、元件 5），往下每一層加一，最多到 5
   const CAT_LAYER: Record<string, number> = { System: 3, Subsystem: 4, Component: 5 };

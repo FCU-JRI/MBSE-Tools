@@ -5,6 +5,8 @@ import { api } from "./api.ts";
 import type { Category, Element, Meta, MetaSpec, View } from "./api.ts";
 import { label, listOf, stereotype } from "./model.ts";
 import type { GEdge } from "./model.ts";
+import { REL_KIND, relationChoices } from "./relations.ts";
+import { interfaceTargets, removalNote } from "./removal.ts";
 import { verdictLookup } from "./verdict.ts";
 import { VerdictTag } from "./VerdictTag.tsx";
 
@@ -70,7 +72,7 @@ function ReadPanel({ view, meta, setSel, el }: Props & { el: Element | undefined
     <>
       <div className="section">
         <div className="section-head"><h2 className="section-title">屬性</h2><span className="label">{cat?.zh ?? stereotype(el)}</span></div>
-        {el.shared && <p className="caption" style={{ marginBottom: 12 }}>來自共用元件庫，專案內不能修改。可以在結構分解圖把它拉進自己的系統。</p>}
+        {el.shared && <p className="caption" style={{ marginBottom: 12 }}>來自共用元件庫，專案內不能修改。可以在模型頁用「組成」把它放進自己的系統。</p>}
         <div className="field"><span className="label">編號</span><span className="data">{el.shortName ?? "—"}</span></div>
         <div className="field"><span className="label">名稱</span><span className="heading">{el.name}</span></div>
         {el.doc && <div className="field"><span className="label">{cat?.keyword === "requirement" ? "內容" : "說明"}</span><p className="body">{el.doc}</p></div>}
@@ -118,6 +120,10 @@ function Fields({ cat, attrs, setAttrs }: { cat: Category | undefined; attrs: Re
 
 function NewPanel({ view, meta, setSel, onChanged, category, parentId }: Props & { category: string; parentId: string | null }) {
   const cat = meta.categories.find((c) => c.id === category) ?? meta.categories[0];
+  // 階段、功能、模式可以放在另一個任務、活動或模式裡；畫布會帶預設值，這裡可以改
+  const [inside, setInside] = useState(parentId ?? "");
+  const usageKind = cat.keyword === "action" ? "ActionUsage" : cat.keyword === "state" ? "StateUsage" : "";
+  const inners = usageKind ? view.analysis.elements.filter((e) => e.kind === usageKind && !e.shared && e.category) : [];
   const [name, setName] = useState("");
   const [doc, setDoc] = useState("");
   const [attrs, setAttrs] = useState<Record<string, string>>({});
@@ -128,14 +134,14 @@ function NewPanel({ view, meta, setSel, onChanged, category, parentId }: Props &
   const [busy, setBusy] = useState(false);
   const isVer = cat.keyword === "verification";
   const reqs = listOf(view.analysis.elements, "MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement", "MOP");
-  const parent = parentId ? view.analysis.elements.find((e) => e.id === parentId) : undefined;
+  const parent = !usageKind && parentId ? view.analysis.elements.find((e) => e.id === parentId) : undefined;
 
   const submit = async (ev: FormEvent) => {
     ev.preventDefault();
     setBusy(true); setMsg(null);
     try {
       const before = new Set(view.analysis.elements.map((e) => e.id));
-      const v = await api<View>(`/projects/${view.project.id}/elements`, "POST", { category: cat.id, name, doc, attrs, source: src.doc ? src : undefined, parentId: parentId ?? undefined, ...(isVer ? { verifies: verifies || undefined, method } : {}) });
+      const v = await api<View>(`/projects/${view.project.id}/elements`, "POST", { category: cat.id, name, doc, attrs, source: src.doc ? src : undefined, parentId: (usageKind ? inside : parentId) || undefined, ...(isVer ? { verifies: verifies || undefined, method } : {}) });
       onChanged(v);
       const created = v.analysis.elements.find((e) => !before.has(e.id) && e.name === name.trim());
       if (created) setSel({ type: "element", id: created.id });
@@ -161,6 +167,10 @@ function NewPanel({ view, meta, setSel, onChanged, category, parentId }: Props &
       <label className="field"><span className="label">{cat.keyword === "requirement" ? "內容（用「應」字，一條一件事）" : "說明"}</span>
         <textarea className="input" rows={3} value={doc} onChange={(e) => setDoc(e.target.value)} />
       </label>
+      {inners.length > 0 && <label className="field"><span className="label">放在哪個{cat.keyword === "state" ? "模式" : "任務或活動"}裡</span>
+        <select className="input" value={inside} onChange={(e) => setInside(e.target.value)}><option value="">不放在其他項目裡</option>{inners.map((e) => <option key={e.id} value={e.id}>{label(e)}</option>)}</select>
+        <span className="caption">{cat.keyword === "state" ? "轉換" : "先後順序"}只能連同一個上層裡的項目。</span>
+      </label>}
       <Fields cat={cat} attrs={attrs} setAttrs={setAttrs} />
       <SourceFields view={view} doc={src.doc} section={src.ref} onChange={(d, r) => setSrc({ doc: d, ref: r })} />
       {isVer && <>
@@ -193,7 +203,7 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [relKind, setRelKind] = useState("derive");
+  const [relPick, setRelKind] = useState("derive");
   const [relTo, setRelTo] = useState("");
   useEffect(() => { setName(el.name); setSn(el.shortName ?? ""); setSrc({ doc: el.attrs.sourceDoc ?? "", ref: el.attrs.sourceRef ?? "" }); setDoc(el.doc); setAttrs({ ...el.attrs }); }, [el]);
 
@@ -207,14 +217,28 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
   const save = (ev: FormEvent) => { ev.preventDefault(); call(() => api(`/projects/${pid}/elements`, "PATCH", { id: el.id, name, shortName: sn, doc, attrs, source: src }), "已寫入。"); };
   const remove = async () => { if (await call(() => api(`/projects/${pid}/${el.kind === "InterfaceUsage" ? "interfaces" : "elements"}/delete`, "POST", { id: el.id }))) setSel({ type: "new", category: el.category ?? "SystemRequirement", parentId: null }); };
 
+  // 刪除前的提醒：數量和伺服器實際刪除共用 removal.ts；介面從這裡刪時，兩端的連接埠也會一起刪
+  const removal = useMemo(() => (confirmDelete ? removalNote([el], view.analysis.elements, view.analysis.relations, el.kind === "InterfaceUsage" ? interfaceTargets(el.shortName, el.file, view.analysis.elements) : undefined) : null), [confirmDelete, el, view.analysis]);
+
   // 全部關係種類都列（MOD-20）：先後順序、連接、狀態轉換也在這裡改，不必回圖上選線
   const rels = view.analysis.relations;
   const out = rels.filter((r) => r.from === el.id).map((r) => ({ r, zh: relLabel(meta, r.kind, true), other: byId.get(r.to) }));
   const inn = rels.filter((r) => r.to === el.id).map((r) => ({ r, zh: relLabel(meta, r.kind, false), other: byId.get(r.from) }));
   // 「修正了」可以指向設計方案底下的候選（候選本身沒有 JRI 類別）
   const isVariant = (e: Element) => e.kind === "PartUsage" && byId.get(e.owner ?? "")?.category === "DesignAlternative";
+  // 另外五種（組成、連接、先後、轉換、包含）只列連得起來的對象；連接要連零件，同一個定義有好幾個零件時各列一項
+  const extra = useMemo(() => {
+    const home = (x: string) => { const u = byId.get(x), o = byId.get(u?.owner ?? ""); return u?.kind === "PartUsage" && /Definition$/.test(o?.kind ?? "") ? `${u.name}（在 ${o!.name} 裡）` : u ? label(u) : ""; };
+    const cands = els.filter((e) => e.category && /(Usage|Definition)$/.test(e.kind) && e.kind !== "ReferenceUsage" && e.id !== el.id);
+    return new Map(["compose", "connect", "succession", "transition", "include"].map((kind) => {
+      const list = new Map(cands.flatMap((e) => relationChoices(view.analysis, kind, el.id, e.id)).map((c) => [`${c.from}|${c.to}`, c.from === el.id ? home(c.to) : `${home(c.from)} → ${home(c.to)}`]));
+      return [kind, [...list]] as const;
+    }).filter(([, list]) => list.length));
+  }, [view, el.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const relKinds = ["derive", "refine", "trace", "basis", "satisfy", "allocate", ...(el.category === "Risk" ? ["fix"] : []), ...extra.keys()];
+  const relKind = relKinds.includes(relPick) ? relPick : "derive"; // 都連完了就不再列出，回到第一種
+  const pairs = extra.get(relKind);
   const targets = els.filter((e) => (e.category || (relKind === "fix" && isVariant(e))) && e.kind !== "ReferenceUsage" && e.id !== el.id);
-  const relKinds = ["derive", "refine", "trace", "basis", "satisfy", "allocate", ...(el.category === "Risk" ? ["fix"] : [])];
   const verdict = verdictLookup(view.analysis.satisfaction)(el);
 
   return (
@@ -237,6 +261,7 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
             ? <><button type="button" className="tbtn primary" onClick={remove}>確定刪除</button><button type="button" className="tbtn" onClick={() => setConfirmDelete(false)}>取消</button></>
             : <button type="button" className="tbtn" onClick={() => setConfirmDelete(true)}>刪除</button>}
         </div>
+        {confirmDelete && removal && <p className="caption removal-text" role="status"><span className="tag warn">提醒</span> {removal}</p>}
         {confirmDelete && <p className="caption" style={{ marginTop: 8 }}>會連同指向它的關係一起刪除。可從版本紀錄找回。</p>}
       </form>
 
@@ -262,14 +287,14 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
         {out.length + inn.length === 0 && <p className="caption">還沒有關係。</p>}
         <div className="row" style={{ marginTop: 12 }}>
           <label className="field" style={{ flex: "0 0 5.5rem", minWidth: 0 }}><span className="label">類型</span>
-            <select className="input" value={relKind} onChange={(e) => setRelKind(e.target.value)}>{relKinds.map((k) => <option key={k} value={k}>{meta.relations[k]?.zh}</option>)}</select>
+            <select className="input" value={relKind} onChange={(e) => { setRelKind(e.target.value); setRelTo(""); }}>{relKinds.map((k) => <option key={k} value={k}>{relName(meta, k)}</option>)}</select>
           </label>
           <label className="field"><span className="label">對象</span>
-            <select className="input" value={relTo} onChange={(e) => setRelTo(e.target.value)}><option value="">請選擇</option>{targets.map((t) => <option key={t.id} value={t.id}>{label(t)}</option>)}</select>
+            <select className="input" value={relTo} onChange={(e) => setRelTo(e.target.value)}><option value="">請選擇</option>{pairs ? pairs.map(([v, zh]) => <option key={v} value={v}>{zh}</option>) : targets.map((t) => <option key={t.id} value={t.id}>{label(t)}</option>)}</select>
           </label>
         </div>
-        <p className="caption">{meta.relations[relKind]?.help}</p>
-        <div><button className="tbtn primary" disabled={!relTo || busy} onClick={async () => { if (await call(() => api(`/projects/${pid}/relations`, "POST", { kind: relKind, from: el.id, to: relTo }))) setRelTo(""); }}>加入關係</button></div>
+        <p className="caption">{meta.relations[relKind]?.help ?? `${REL_KIND.get(relKind)?.hint ?? ""}。`}</p>
+        <div><button className="tbtn primary" disabled={!relTo || busy} onClick={async () => { const [from, to] = pairs ? relTo.split("|") : [el.id, relTo]; if (await call(() => api(`/projects/${pid}/relations`, "POST", { kind: relKind, from, to }))) setRelTo(""); }}>加入關係</button></div>
       </div>
     </>
   );
@@ -392,7 +417,7 @@ function ParentField({ view, meta, el, busy, call }: { view: View; meta: Meta; e
       <div className="field"><span className="label">上層</span>
         <span className="data">{owner ? (owner.kind === "Package" ? `套件 ${owner.name}` : label(owner)) : "—"}</span>
         <p className="caption">{el.kind === "PartDefinition"
-          ? `「${el.name}」被 ${uses.length} 個系統定義當成零件，請在結構分解圖上選那幾條組成線（菱形）逐條修改。`
+          ? `「${el.name}」被 ${uses.length} 個系統定義當成零件，請在模型頁的圖上選那幾條組成線（菱形）逐條修改。`
           : "這類項目依類別放在套件裡，沒有上層可以換；要整理分組請用圖上的「套件」。"}</p>
       </div>
     );
