@@ -62,6 +62,15 @@
 .ld-legend .sw { display: inline-block; width: 20px; height: 12px; border: var(--stroke-hair) solid var(--ink); vertical-align: -2px; margin-right: 6px; }
 .ld-legend .sw-in { border-style: dotted; } .ld-legend .sw-out { border-style: double; border-width: 3px; }
 .ld-legend .sw-table { border-style: dashed; } .ld-legend .sw-hi { border-width: var(--stroke-bold); }
+/* 工具列：上面的選取與下面的復原、全覽、確認刪除、更多固定，放不下時只捲動中間的元素與關係。
+   真的太矮（中段縮到 64px 還放不下）時整個工具列才捲動，確認按鈕由 Diagram.tsx 捲進來。窄畫面橫排，照原本的整列捲動 */
+.tool-scroll > .tool-group:first-child { border-top: var(--stroke-hair) solid var(--line); }
+@media (min-width: 861px) {
+  .diagram > .toolbox { display: flex; flex-direction: column; }
+  .diagram > .toolbox > * { flex: none; }
+  .diagram > .toolbox > .tool-scroll { flex: 0 1 auto; min-height: 64px; overflow: hidden auto; scrollbar-width: thin; }
+}
+
 /* 畫布上的層級圖：框用自己的畫法，線和操作沿用 style.css */
 .ld .n.is-sel { stroke-width: 2; }
 .node-go { position: absolute; right: 6px; bottom: -20px; z-index: 4; height: 22px; padding: 0 6px; border: var(--stroke-hair) solid var(--ink); border-radius: 0; background: var(--bg); color: var(--ink); font: 500 10.5px/1 var(--font-sans); white-space: nowrap; cursor: pointer; pointer-events: all; }
@@ -87,6 +96,9 @@
 @media (max-width: 860px) {
   .model-bar { padding-top: 18px; }
   .model-bar .ld-crumb { flex: 1 0 100%; flex-wrap: wrap; }
+  .tool-scroll { display: contents; }
+  .tool-scroll > .tool-group:first-child { border-top: 0; border-left: var(--stroke-hair) solid var(--line); }
+  .tool-ask { scroll-margin-bottom: 42vh; } /* 讓開貼在下緣的右欄（最高 40vh） */
   .canvas .ctx-menu, .canvas .canvas-panel { z-index: 11; } /* 右欄貼在下緣時，選單和面板要在它上面 */
   .ld-crumb > span { max-width: 100%; }
   .work:has(> .center > .model-bar) > .side.right { position: sticky; bottom: 0; z-index: 10; background: var(--bg); border-top: var(--stroke-hair) solid var(--line-strong); }

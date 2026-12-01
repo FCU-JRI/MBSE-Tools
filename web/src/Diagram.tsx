@@ -256,6 +256,9 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
     return () => el.removeEventListener("wheel", onWheel, { capture: true });
   }, [flow]);
   const [confirm, setConfirm] = useState<null | "selection" | "diagram">(null);
+  // 畫面太矮、工具列整個要捲動時，確認按鈕出現後自動捲進可見範圍
+  const askRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (confirm) askRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [confirm]);
   const [panel, setPanel] = useState<null | "all" | "add" | "rename" | "pkg" | "more">(null);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
@@ -747,30 +750,32 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
           <Tool on={tool === "select"} onClick={() => setTool("select")} icon="select" text="選取" sub="Shift＋捲動平移" title="點選、拖曳移動。在空白處拖曳可以框選多個一起移動；按住 Ctrl 或 Shift 點選可以加選；Ctrl+A 全選。按右鍵有快速功能。要移動畫面：按住 Shift 捲動（滾輪或觸控板兩指滑動）；也可以按住滑鼠右鍵或中鍵拖曳，或按住空白鍵拖曳。" />
         </div>
         {/* 依框架（MOD-14）：這張圖所在層的框架自動化需要的元素與關係；套件、註解、重做、放大縮小等放「更多」。匯出在圖上方名稱列。 */}
-        {!readOnly && elTools.length > 0 && (
+        {!readOnly && elTools.length + linkTools.length > 0 && <div className="tool-scroll">{/* 放不下時只捲動這一段，下面的復原、確認刪除與「更多」才一直看得到 */}
+        {elTools.length > 0 && (
           <div className="tool-group" data-tools="elements">
             <span className="label" title={framework ? `第「${framework.layerZh}」層的框架步驟會用到的元素` : undefined}>{framework ? `${framework.layerZh}・元素` : "元素"}</span>
             {elTools.map((c) => <Tool key={c} onClick={() => newElement(c)} icon={CATEGORY_SHAPE[c] ?? "usage"} text={catOf(c)?.zh ?? c} sub={shows(c) ? undefined : "不在這張圖"}
               title={`${catOf(c)?.help ?? ""}${shows(c) ? "" : "（這張圖不顯示這類項目：建好後在右欄編輯，左欄該層的類別列表找得到）"}`} />)}
           </div>
         )}
-        {!readOnly && linkTools.length > 0 && (
+        {linkTools.length > 0 && (
           <div className="tool-group" data-tools="links">
             <span className="label">{framework ? `${framework.layerZh}・關係` : "連線"}</span>
             {linkTools.map((t) => <Tool key={t.kind} on={tool === t.kind} onClick={() => setTool(tool === t.kind ? "select" : t.kind)} icon={linkIconOf(t.kind)} text={t.zh} sub={t.en} title={t.hint} />)}
           </div>
         )}
+        </div>}
         <div className="tool-group" data-tools="basic">
           {!readOnly && <Tool disabled={busy || !view.history?.undo} onClick={() => stepHistory("undo")} glyph="↶" text="復原" sub="Ctrl+Z" title="回到上一步（對模型的修改）。可以連續按，一步一步往回。" />}
           <Tool onClick={() => flow.fitView({ padding: 0.15, maxZoom: 1 })} glyph="⤢" text="全覽" />
         </div>
         {!readOnly && confirm === "selection" && (
-          <div className="tool-group">
+          <div className="tool-group tool-ask" ref={askRef}>
             <Tool danger onClick={doDelete} disabled={busy} glyph="✓" text="確定刪除" /><Tool onClick={() => setConfirm(null)} glyph="×" text="取消" />
           </div>
         )}
         {custom && !readOnly && confirm === "diagram" && (
-          <div className="tool-group">
+          <div className="tool-group tool-ask" ref={askRef}>
             <Tool danger onClick={deleteDiagram} glyph="✓" text="確定刪除這張圖" /><Tool onClick={() => setConfirm(null)} glyph="×" text="取消" />
           </div>
         )}
