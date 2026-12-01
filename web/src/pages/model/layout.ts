@@ -346,7 +346,7 @@ function archBand(M: Model, y0: number, ownerId: string, decNode: DNode | null, 
   const ol = [`mass = ${fmt(ow.mass)} [kg]（配額 ${fmt(ow.alloc)}）`, ...ext.map((f) => clip(`port ${f.sn} ${f.a === ownerId ? "→ " + nm(f.b) : "← " + nm(f.a)}（${f.name}）`, 360))];
   const on = box(M, ow, 420, y0, 360, { lines: ol }); on.def = true; on.kw = "«part def» " + ow.sn; on.go = { el: ow.el.id };
   nodes.push(on);
-  const py = y0 + nodeH(on) + 56, n = ch.length || 1, gap = 18, w = Math.min(230, (1150 - (n - 1) * gap) / n), x0 = 600 - (n * w + (n - 1) * gap) / 2;
+  const py = y0 + nodeH(on) + 56, n = ch.length || 1, gap = 18, w = Math.max(60, Math.min(230, (1150 - (n - 1) * gap) / n)), x0 = 600 - (n * w + (n - 1) * gap) / 2;
   const row = ch.map((p, i) => box(M, p, x0 + i * (w + gap), py, w));
   row.forEach((r, i) => { const n = ch.slice(0, i).filter((p) => p.id === ch[i].id).length; if (n) r.id += `#${n + 1}`; }); // 同一個定義有多個零件：每個框的代號不能重複
   const rh = Math.max(40, ...row.map(nodeH)); row.forEach((r) => (r.hfix = rh)); nodes.push(...row);
@@ -422,7 +422,7 @@ export function specL2(M: Model, live: Live | null = null): Spec {
   const inp: DNode = { id: "in", x: 835, y: (() => { const t = L.nodes.find((n) => n.id === "tpm"); return t ? t.y + nodeH(t) + 24 : 56; })(), w: 190, kw: "上一層", name: "任務需求", lines: mrs.map((m) => clip(`${label(m)}${m.text || m.name}`, 190)), tone: "in", go: { view: "L1" } };
   nodes.push(inp);
   const loopBottom = Math.max(L.bottom, inp.y + nodeH(inp)) + 24;
-  const ay = loopBottom + 60, aw = Math.min(172, (1150 - (acts.length - 1) * 40) / Math.max(1, acts.length)), ag = acts.length > 1 ? (1150 - acts.length * aw) / (acts.length - 1) : 0;
+  const ay = loopBottom + 60, aw = Math.max(60, Math.min(172, (1150 - (acts.length - 1) * 40) / Math.max(1, acts.length))), ag = acts.length > 1 ? (1150 - acts.length * aw) / (acts.length - 1) : 0;
   const an = acts.map((e, i) => box(M, e, 24 + i * (aw + Math.max(8, ag)), ay, aw));
   const ah = Math.max(40, ...an.map(nodeH)); an.forEach((n) => (n.hfix = ah)); nodes.push(...an);
   for (let i = 0; i < an.length - 1; i++) edges.push({ f: an[i].id, fs: "r", t: an[i + 1].id, ts: "l", k: "flow", label: i === 0 ? "then" : "" });

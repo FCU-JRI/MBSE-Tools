@@ -178,12 +178,18 @@ export function specHeight(spec: Spec): number {
   return H + 16;
 }
 
+/** 圖的左緣與寬度：一般就是 WIDTH；框超出時跟著變寬，才不會被切掉（例如很多次系統或模式） */
+export function specSpan(spec: Spec): { x: number; w: number } {
+  const x = Math.min(0, ...spec.nodes.map((n) => n.x - 8)), r = Math.max(WIDTH, ...spec.nodes.map((n) => n.x + n.w + 16));
+  return { x, w: r - x };
+}
+
 /** 整張圖的 SVG 字串（匯出用：白底黑線，不含新增按鈕與協作標示）。xml：存檔時加 XML 宣告 */
 export function specToSvg(spec: Spec, opts: { xml?: boolean } = {}): string {
-  const H = specHeight(spec), N = new Map(spec.nodes.map((n) => [n.id, n])), m = 16;
+  const H = specHeight(spec), N = new Map(spec.nodes.map((n) => [n.id, n])), m = 16, { x, w } = specSpan(spec);
   return (opts.xml ? `<?xml version="1.0" encoding="UTF-8"?>\n` : "")
-    + `<svg xmlns="http://www.w3.org/2000/svg" class="ld" viewBox="${-m} ${-m} ${WIDTH + m * 2} ${H + m * 2}" width="${WIDTH + m * 2}" height="${H + m * 2}" role="img" aria-label="${esc(spec.label)}">`
-    + `<style>${diagramCss(PRINT)}</style><defs>${DEFS}</defs><rect x="${-m}" y="${-m}" width="${WIDTH + m * 2}" height="${H + m * 2}" fill="${PRINT.bg}"/>`
+    + `<svg xmlns="http://www.w3.org/2000/svg" class="ld" viewBox="${x - m} ${-m} ${w + m * 2} ${H + m * 2}" width="${w + m * 2}" height="${H + m * 2}" role="img" aria-label="${esc(spec.label)}">`
+    + `<style>${diagramCss(PRINT)}</style><defs>${DEFS}</defs><rect x="${x - m}" y="${-m}" width="${w + m * 2}" height="${H + m * 2}" fill="${PRINT.bg}"/>`
     + backSvg(spec) + edgesSvg(spec.edges.filter(isUnder), N)
     + spec.nodes.map((n) => nodeSvg(n)).join("") + edgesSvg(spec.edges.filter((e) => !isUnder(e)), N) + `</svg>`;
 }

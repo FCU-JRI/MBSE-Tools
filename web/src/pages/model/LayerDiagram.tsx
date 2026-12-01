@@ -7,7 +7,7 @@ import { usePeerColor, usePeersOn } from "../../presence.tsx";
 import type { GEdge } from "../../model.ts";
 import { HEAD_KW, LINE_H, nodeH, WIDTH } from "./layout.ts";
 import type { DEdge, DNode, Go, Spec } from "./layout.ts";
-import { backSvg, DEFS, diagramCss, edgePath, edgesSvg, isUnder, nodeSvg, SCREEN, specHeight } from "./svgString.ts";
+import { backSvg, DEFS, diagramCss, edgePath, edgesSvg, isUnder, nodeSvg, SCREEN, specHeight, specSpan } from "./svgString.ts";
 
 const CSS = diagramCss(SCREEN);
 const html = (s: string) => ({ dangerouslySetInnerHTML: { __html: s } }); // 文字在 svgString.ts 都已跳脫
@@ -77,10 +77,10 @@ interface Props extends Handlers { spec: Spec; marks: Marks; /** 縮放；null�
 export const LayerDiagram = forwardRef<SVGSVGElement, Props>(function LayerDiagram({ spec, marks, zoom, ...h }, ref) {
   const N = new Map(spec.nodes.map((n) => [n.id, n]));
   const draw = (under: boolean) => html(edgesSvg(spec.edges.filter((e) => isUnder(e) === under), N));
-  const height = specHeight(spec) + 4;
+  const height = specHeight(spec) + 4, span = specSpan(spec), width = span.w + 4;
   return (
-    <svg ref={ref} className={`ld${h.linking ? " linking" : ""}`} viewBox={`-2 -2 ${WIDTH + 4} ${height}`} role="group" aria-label={spec.label}
-      style={zoom === null ? undefined : { width: (WIDTH + 4) * zoom, minWidth: 0, height: height * zoom }} onClick={h.onEmpty}>
+    <svg ref={ref} className={`ld${h.linking ? " linking" : ""}`} viewBox={`${span.x - 2} -2 ${width} ${height}`} role="group" aria-label={spec.label}
+      style={zoom === null ? (span.w > WIDTH ? { width: "auto", minWidth: Math.round((1060 * width) / (WIDTH + 4)) } : undefined) : { width: width * zoom, minWidth: 0, height: height * zoom }} onClick={h.onEmpty}>
       <style>{CSS}</style>
       <defs {...html(DEFS)} />
       <g {...html(backSvg(spec))} />

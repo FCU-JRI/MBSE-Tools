@@ -12,12 +12,12 @@ import type { RelChoice } from "../../relations.ts";
 import type { PageProps, TableGroup } from "../../workspace.ts";
 import { dotAt, LayerDiagram, linkable, opens, pickable } from "./LayerDiagram.tsx";
 import type { DNode, Go, Spec } from "./layout.ts";
-import { nodeH, WIDTH } from "./layout.ts";
+import { nodeH } from "./layout.ts";
 import { findRelation, modelRelations, withRelations } from "./lines.ts";
 import { drawn, newDefaults, nextDefaults, REST } from "./place.ts";
 import type { Placing } from "./place.ts";
 import { Beside, Popup, safeArea } from "./Popup.tsx";
-import { specHeight } from "./svgString.ts";
+import { specHeight, specSpan } from "./svgString.ts";
 import { Toolbox, ToolPanel, useToolPrefs } from "./Toolbox.tsx";
 import type { Panel } from "./Toolbox.tsx";
 import { toolsFor } from "./tools.ts";
@@ -78,14 +78,14 @@ export function LayerEditor({ p, M, P, k, spec, onOpen, onStep, stepping, childr
   const setSvg = useCallback((el: SVGSVGElement | null) => { svg.current = el; setSvgEl(el); }, []);
   const [zoom, setZoom] = useState<number | null>(null);
   const [fit, setFit] = useState(false);
-  const H = specHeight(shown) + 4;
+  const H = specHeight(shown) + 4, W = specSpan(shown).w + 4;
   const narrow = () => window.matchMedia("(max-width: 860px)").matches;
   const fitNow = useCallback(() => {
     const c = canvas.current, s = scroller.current;
     if (!c || !s) return;
     const room = (narrow() ? window.innerHeight - 160 : s.clientHeight - 24);
-    setZoom(Math.max(0.15, Math.min(1, (c.clientWidth - 2) / (WIDTH + 4), room / H)));
-  }, [H]);
+    setZoom(Math.max(0.15, Math.min(1, (c.clientWidth - 2) / W, room / H)));
+  }, [H, W]);
   useEffect(() => {
     if (!fit) return;
     fitNow();
@@ -94,16 +94,19 @@ export function LayerEditor({ p, M, P, k, spec, onOpen, onStep, stepping, childr
     return () => ro.disconnect();
   }, [fit, fitNow]);
   const zoomBy = (f: "in" | "out" | "one") => {
-    const cur = svg.current ? svg.current.getBoundingClientRect().width / (WIDTH + 4) : 1;
+    const cur = svg.current ? svg.current.getBoundingClientRect().width / W : 1;
     setFit(false); setZoom(f === "one" ? 1 : Math.max(0.3, Math.min(2, f === "in" ? cur * 1.2 : cur / 1.2)));
   };
-  const reveal = useRef<string | null>(null);
+  const reveal = useRef<string | null>(null), revealing = useRef(0);
+  useEffect(() => () => clearTimeout(revealing.current), []);
   useLayoutEffect(() => {
     const id = reveal.current, n = id ? nodeOf.get(id) : undefined;
     if (!n) return;
     reveal.current = null;
     // 等右欄打開、圖重新排好再捲
-    const t = setTimeout(() => {
+    // 不放在清除函式裡：等待時畫面重繪，也不能取消捲動
+    clearTimeout(revealing.current);
+    revealing.current = window.setTimeout(() => {
       const g = [...(svg.current?.querySelectorAll<SVGGElement>("[data-node]") ?? [])].find((x) => x.dataset.node === n.id);
       const c = canvas.current, b = g?.getBoundingClientRect();
       if (!b || !c) return;
@@ -112,7 +115,6 @@ export function LayerEditor({ p, M, P, k, spec, onOpen, onStep, stepping, childr
       const dy = b.top + b.height / 2 - (r.top + r.bottom) / 2;
       if (narrow()) window.scrollBy(0, dy); else if (scroller.current) scroller.current.scrollTop += dy;
     }, 120);
-    return () => clearTimeout(t);
   });
 
   // ── 換圖：結束進行中的操作；新增後切換過來時保留選取與說明 ──

@@ -35,6 +35,7 @@ export function Popup({ x, y, title, onClose, children }: { x: number; y: number
     setPos((p) => (p.left === next.left && p.top === next.top && p.max === next.max ? p : next));
   };
   useLayoutEffect(place);
+  const again = useRef(place); again.current = place;
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
     ref.current?.querySelector<HTMLElement>("input, textarea, select, .ld-pick, button")?.focus({ preventScroll: true });
@@ -43,8 +44,12 @@ export function Popup({ x, y, title, onClose, children }: { x: number; y: number
     // 打開視窗的那一次點擊還沒結束，下一輪才開始聽
     const t = setTimeout(() => document.addEventListener("pointerdown", down, true), 0);
     document.addEventListener("keydown", key, true);
-    window.addEventListener("resize", place);
-    return () => { clearTimeout(t); document.removeEventListener("pointerdown", down, true); document.removeEventListener("keydown", key, true); window.removeEventListener("resize", place); if (back?.isConnected) back.focus({ preventScroll: true }); };
+    const re = () => again.current();
+    window.addEventListener("resize", re);
+    // 內容載入後變高（例如刪除預覽）也要重新定位，按鈕才不會跑到畫面外
+    const ro = new ResizeObserver(re);
+    if (ref.current) ro.observe(ref.current);
+    return () => { ro.disconnect(); clearTimeout(t); document.removeEventListener("pointerdown", down, true); document.removeEventListener("keydown", key, true); window.removeEventListener("resize", re); if (back?.isConnected) back.focus({ preventScroll: true }); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return createPortal(
     <div ref={ref} className="ld-pop no-print" role="dialog" aria-label={title} style={{ left: pos.left, top: pos.top, maxHeight: pos.max }}>
@@ -81,5 +86,6 @@ export function Beside({ svg, node, over, version, children }: { svg: SVGSVGElem
     document.addEventListener("scroll", later, true); window.addEventListener("resize", later);
     return () => { cancelAnimationFrame(raf); ro.disconnect(); document.removeEventListener("scroll", later, true); window.removeEventListener("resize", later); };
   }, [svg, node, over, version]);
-  return createPortal(<div ref={ref} className="ld-beside no-print" style={pos ? { left: pos.left, top: pos.top, width: over ? pos.width : undefined } : { visibility: "hidden", left: 0, top: 0 }}>{children}</div>, document.body);
+  // 還沒算好位置時用透明，不用 visibility：隱藏的輸入框拿不到游標
+  return createPortal(<div ref={ref} className="ld-beside no-print" style={pos ? { left: pos.left, top: pos.top, width: over ? pos.width : undefined } : { opacity: 0, pointerEvents: "none", left: 0, top: 0 }}>{children}</div>, document.body);
 }
