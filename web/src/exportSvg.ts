@@ -66,8 +66,10 @@ export function toSvg(frame: string, nodes: Placed[], edges: GEdge[], vertical =
   out.push(`<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#111" stroke-width="1.2"/></marker>`);
   out.push(`<marker id="dia" viewBox="0 0 20 12" refX="1" refY="6" markerWidth="18" markerHeight="11" orient="auto"><path d="M1 6 L10 1 L19 6 L10 11 Z" fill="#111"/></marker>`);
   out.push(`<marker id="typ" viewBox="0 0 20 14" refX="19" refY="7" markerWidth="20" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto"><circle cx="3" cy="3" r="1.4" fill="#111"/><circle cx="3" cy="11" r="1.4" fill="#111"/><path d="M6 1 L19 7 L6 13 Z" fill="#fff" stroke="#111" stroke-width="1"/></marker></defs>`);
-  out.push(`<marker id="prt" viewBox="0 0 10 10" markerWidth="10" markerHeight="10" refX="5" refY="5" markerUnits="userSpaceOnUse"><rect x="1" y="1" width="8" height="8" fill="#fff" stroke="#111"/></marker>`);
-  out.push(`<marker id="pto" viewBox="0 0 22 12" markerWidth="22" markerHeight="12" refX="17" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M4 2 L12 6 L4 10" fill="none" stroke="#111" stroke-width="1.2"/><rect x="13" y="2" width="8" height="8" fill="#fff" stroke="#111"/></marker>`);
+  if (edges.some((e) => e.port)) { // 介面兩端的連接埠（只有層級圖用）
+    out.push(`<marker id="prt" viewBox="0 0 10 10" markerWidth="10" markerHeight="10" refX="5" refY="5" markerUnits="userSpaceOnUse"><rect x="1" y="1" width="8" height="8" fill="#fff" stroke="#111"/></marker>`);
+    out.push(`<marker id="pto" viewBox="0 0 22 12" markerWidth="22" markerHeight="12" refX="17" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M4 2 L12 6 L4 10" fill="none" stroke="#111" stroke-width="1.2"/><rect x="13" y="2" width="8" height="8" fill="#fff" stroke="#111"/></marker>`);
+  }
   if (nodes.some((n) => n.g.draw)) out.push(`<style>${diagramCss(LAYER_PRINT)}</style>`); // 層級圖的框用自己的畫法
   out.push(`<rect width="${W}" height="${H}" fill="#fff"/>`);
   out.push(frameSvg(frame, m, m, W - m * 2, H - m * 2, PRINT));
