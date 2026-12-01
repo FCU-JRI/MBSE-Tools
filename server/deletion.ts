@@ -5,13 +5,14 @@ import { deleteElementsText, deletePackageText } from "./edits.ts";
 import * as store from "./projects.ts";
 import { editable, isUserPackage } from "./routes/common.ts";
 import type { An } from "./routes/common.ts";
+import { buildModel, viewKeyOfPart } from "../web/src/pages/model/views.ts";
 
 const STRUCTURAL = new Set(["System", "Subsystem", "Component", "ExternalEntity"]);
 const nameOf = (e: Element) => `${e.shortName ?? ""} ${e.name}`.trim();
 
 /**
  * 下一層的元素：定義裡由零件組成的系統、次系統、元件（零件的型別就是下一層的定義）。
- * 只看這種能確定的組成關係。需求、風險等歸在哪一層是模型頁順著關係推出來的，不能拿來擋刪除。
+ * 只看這種能確定的組成關係。需求、風險等歸在哪一層是模型頁順著關係推出來的，不能拿來擋刪除，只在預覽提醒（Mars 2026-12-01）。
  */
 export function lowerParts(a: An, def: Element): { usage: Element; def: Element }[] {
   if (def.kind !== "PartDefinition" || !STRUCTURAL.has(def.category ?? "")) return [];
@@ -79,6 +80,15 @@ export interface DeletePreview {
   /** 會一起刪掉的關係 */ relations: { kind: string; from: string; to: string }[];
   /** 會一起刪掉的註解 */ comments: string[];
   /** 不會刪、但會拿掉其中一個對象的註解 */ trimmed: string[];
+  /** 只提醒、不擋：推算歸在這一層、不會一起刪掉的需求和風險（依要刪的定義分開列） */ stays: { layer: string; items: string[] }[];
+}
+
+/** 要刪的系統、次系統、元件，它那張層級圖上的需求和風險。歸屬是推算的，所以只提醒；會一起刪掉的不列。 */
+function staying(before: An, ids: Set<string>, gone: Set<string>): DeletePreview["stays"] {
+  const defs = before.elements.filter((e) => ids.has(e.id) && e.kind === "PartDefinition" && STRUCTURAL.has(e.category ?? ""));
+  if (!defs.length) return [];
+  const M = buildModel({ project: { gates: [] }, analysis: before } as never);
+  return defs.map((d) => ({ layer: nameOf(d), items: M.inView(viewKeyOfPart(d.id)).filter((u) => (u.kind === "req" || u.kind === "risk") && !gone.has(u.id)).map((u) => nameOf(u.el as unknown as Element)) })).filter((x) => x.items.length);
 }
 
 /** 比對刪除前後的模型，列出真的會消失的東西。 */
@@ -102,6 +112,7 @@ export function previewOf(before: An, plan: DeletePlan, ids: string[]): DeletePr
     elements: gone.filter((e) => !picked.has(e.id) && e.kind !== "Comment").map((e) => ({ id: e.id, name: nameOf(e), in: byId.get(e.owner ?? "")?.name ?? "" })),
     relations,
     comments: gone.filter((e) => e.kind === "Comment" && !picked.has(e.id)).map((e) => e.doc),
+    stays: staying(before, picked, new Set(gone.map((e) => e.id))),
     trimmed: before.elements.filter((e) => e.kind === "Comment" && (nextNotes.get(e.qualifiedName) ?? e.about.length) < e.about.length).map((e) => e.doc),
   };
 }

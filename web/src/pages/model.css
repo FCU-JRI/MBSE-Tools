@@ -109,6 +109,8 @@ svg.ld { display: block; width: 100%; min-width: 1060px; height: auto; }
 .ld-pick:hover, .ld-pick:focus-visible { background: var(--surface-2); }
 .ld-pick small { display: block; color: var(--ink-muted); }
 .del-preview ul { margin: var(--space-1) 0; padding-left: 1.2em; }
+.del-stays .msg { align-items: flex-start; }
+.del-stays .tag { flex: none; }
 .del-preview li { overflow-wrap: anywhere; }
 
 /* 元素說明頁 */

@@ -240,6 +240,30 @@ test("多選刪除：全部成功才儲存，一次復原；下一層的元素�
   assert.ok(!has("Structure::合成丙"));
 });
 
+test("刪除提醒：推算歸在這一層的需求和風險只提醒、不擋，也不會一起刪掉；一起選取的不列", async () => {
+  await reset();
+  await send("/relations", { kind: "satisfy", from: at("Structure::合成乙").id, to: at("Requirements::合成次系統需求").id });
+  await send("/elements", { category: "Risk", name: "合成次系統風險", layer: "subsystem" });
+  await send("/relations", { kind: "trace", from: at("Risks::合成次系統風險").id, to: at("Structure::合成乙").id });
+  const ids = (...q: string[]) => q.map((x) => at(x).id), stays = async (list: string[]) => (await send("/elements/delete/preview", { ids: list })).stays;
+  const one = await stays(ids("Structure::合成乙"));
+  assert.equal(one.length, 1);
+  assert.equal(one[0].layer, "SUB-1 合成乙");
+  assert.deepEqual(one[0].items.map((x: string) => x.split(" ").pop()).sort(), ["合成次系統需求", "合成次系統風險"].sort());
+  assert.deepEqual((await stays(ids("Structure::合成乙", "Risks::合成次系統風險")))[0].items, ["REQ-2 合成次系統需求"], "一起刪的不列");
+  assert.deepEqual(await stays(ids("Structure::合成乙", "Risks::合成次系統風險", "Requirements::合成次系統需求")), []);
+  assert.deepEqual(await stays(ids("Structure::合成散件")), [], "沒有自己層級圖的元件");
+  assert.deepEqual(await stays(ids("Risks::合成次系統風險")), [], "不是系統、次系統或元件");
+  const start = await text(), head = await commits();
+  await send("/elements/delete", { id: at("Structure::合成乙").id });
+  assert.ok(!has("Structure::合成乙") && has("Requirements::合成次系統需求") && has("Risks::合成次系統風險"), "照樣可以刪，需求和風險留著");
+  assert.equal(await commits(), head + 1);
+  await send("/undo", {});
+  assert.equal(await text(), start);
+  // 還有零件組成的下一層時仍然擋下
+  assert.match((await send("/elements/delete/preview", { id: at("Structure::合成丙").id }, 400)).error, /下一層還有 1 個元素/);
+});
+
 test("介面：整批刪除時連同兩端的連接埠", async () => {
   await reset();
   await send("/interfaces", { system: at("Structure::合成系統").id, a: at("Structure::合成系統::b1").id, b: at("Structure::合成系統::c").id, name: "合成介面", kind: "電", params: [] });

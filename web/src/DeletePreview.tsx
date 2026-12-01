@@ -4,7 +4,7 @@ import { api } from "./api.ts";
 import type { Meta } from "./api.ts";
 import { REL_KIND } from "./relations.ts";
 
-interface Preview { targets: { id: string; name: string }[]; elements: { id: string; name: string; in: string }[]; relations: { kind: string; from: string; to: string }[]; comments: string[]; trimmed: string[] }
+interface Preview { targets: { id: string; name: string }[]; elements: { id: string; name: string; in: string }[]; relations: { kind: string; from: string; to: string }[]; comments: string[]; trimmed: string[]; stays: { layer: string; items: string[] }[] }
 
 /** ready 為 true 才可以按「確定刪除」；模型變了就重算 */
 export function useDeletePreview(pid: string, ids: string[], version: unknown) {
@@ -33,6 +33,12 @@ export function DeletePreview({ preview, error, meta }: { preview: Preview | nul
       {preview.targets.length > 1 && <p className="caption">要刪除：{preview.targets.map((t) => t.name).join("、")}</p>}
       <p className="caption">{any ? `會一起刪掉：${groups.filter(([, l]) => l.length).map(([zh, l]) => `${l.length} ${zh === "關係" ? "條" : zh === "註解" ? "則" : "個"}${zh}`).join("、")}。` : "沒有其他元素、關係或註解會一起刪掉。"}</p>
       {groups.map(([zh, l]) => l.length > 0 && <ul key={zh} aria-label={`會一起刪掉的${zh}`}>{l.map((t, i) => <li key={i} className="caption">{zh}：{t}</li>)}</ul>)}
+      {preview.stays.map((s) => (
+        <div key={s.layer} className="del-stays">
+          <p className="msg" role="note"><span className="tag warn">提醒</span><span>「{s.layer}」這一層還有 {s.items.length} 個需求或風險。它們不會一起刪掉，刪除後可能會歸到別層，或「還沒歸到任何一層」。歸屬是依關係推算的，請先確認。</span></p>
+          <ul aria-label={`${s.layer} 這一層的需求與風險`}>{s.items.map((t, i) => <li key={i} className="caption">{t}</li>)}</ul>
+        </div>
+      ))}
       {preview.trimmed.length > 0 && <p className="caption">這些註解還說明其他元素，會保留，只拿掉被刪除的對象：{preview.trimmed.join("、")}</p>}
     </div>
   );
