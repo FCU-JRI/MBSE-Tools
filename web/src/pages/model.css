@@ -4,7 +4,7 @@
 /* 名稱列、圖、原始碼都不把整頁撐寬（contain）：長的麵包屑先截短，按鈕放不下時換行，右欄才不會被推出畫面 */
 .model-bar, .model-main, .source-drawer { contain: inline-size; }
 .model-bar { flex-wrap: wrap; justify-content: flex-end; } /* 換行後按鈕仍靠右，「匯出」選單往左展開才不會出畫面 */
-.model-bar .ld-crumb { flex: 1 1 10rem; }
+.model-bar .ld-crumb { flex: 1 1 16rem; }
 .model-bar .ld-crumb + .grow { display: none; }
 .model-bar .tbtn[aria-pressed="true"] { color: var(--ink); font-weight: 700; }
 .model-main { display: flex; flex: 1; min-height: 0; }
@@ -42,30 +42,37 @@
 
 /* 中間：層級圖。框、線、狀態標籤的畫法在 pages/model/svgString.ts（和匯出共用），這裡只有版面與操作 */
 .model-main .ld-scroll { flex: 1; min-width: 0; overflow: auto; padding: var(--space-3) var(--space-6) var(--space-8); }
-.ld-crumb { display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; overflow: hidden; min-width: 0; padding-left: var(--space-2); }
-.ld-crumb > span { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.ld-crumb > span > .faint { flex: none; }
-.ld-crumb .tbtn { display: block; align-content: center; margin: 0; padding: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ld-crumb [aria-current="page"] { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.ld-title { margin: var(--space-2) 0 var(--space-1); }
+/* 麵包屑：放不下就換行；上層太長才截短（短的一定完整），目前這一層用得到整行寬度 */
+.ld-crumb { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); white-space: nowrap; min-width: 0; padding: 2px 0 2px var(--space-2); }
+.ld-crumb > span { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
+.ld-crumb > .faint, .ld-crumb > span > .faint { flex: none; }
+.ld-crumb .tbtn { display: block; align-content: center; min-height: 24px; max-width: 11em; margin: 0; padding: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ld-crumb [aria-current="page"] { display: block; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+@media (pointer: coarse) { .ld-crumb .tbtn { min-height: 40px; } }
+.ld-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.ld-wait { padding: var(--space-4); }
+.ld-about { flex: none; max-height: 45vh; overflow-y: auto; border-bottom: var(--stroke-hair) solid var(--line); padding: 0 var(--space-4); }
+.ld-about-head { display: flex; align-items: center; gap: var(--space-3); min-height: 36px; }
+.ld-title { margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ld-note { margin: 0 0 var(--space-2); max-width: 95ch; }
-.ld-legend { display: flex; flex-wrap: wrap; gap: 6px var(--space-4); align-items: center; margin-bottom: var(--space-4); }
+.ld-said { flex: none; display: flex; align-items: center; gap: var(--space-3); padding: 2px var(--space-4); border-bottom: var(--stroke-hair) solid var(--line); }
+.ld-said p { margin: 0; flex: 1; min-width: 0; }
+.ld-legend { display: flex; flex-wrap: wrap; gap: 6px var(--space-4); align-items: center; margin-bottom: var(--space-2); }
 .ld-legend .sw { display: inline-block; width: 20px; height: 12px; border: var(--stroke-hair) solid var(--ink); vertical-align: -2px; margin-right: 6px; }
 .ld-legend .sw-in { border-style: dotted; } .ld-legend .sw-out { border-style: double; border-width: 3px; }
 .ld-legend .sw-table { border-style: dashed; } .ld-legend .sw-hi { border-width: var(--stroke-bold); }
-.ld-canvas { overflow-x: auto; }
-svg.ld { display: block; width: 100%; min-width: 1060px; height: auto; }
-.ld g.go { cursor: pointer; }
-.ld g.go:focus-visible, .ld .ld-add:focus-visible { outline: var(--stroke-bold) solid var(--focus); outline-offset: 2px; }
+/* 畫布上的層級圖：框用自己的畫法，線和操作沿用 style.css */
 .ld .n.is-sel { stroke-width: 2; }
-.ld g.sel { filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.55)); }
-@media (prefers-color-scheme: light) { .ld g.sel { filter: none; } }
-.ld .pz-ring { fill: none; stroke-width: 2; }
-.ld .ld-edges { pointer-events: none; }
-.ld .ld-add { cursor: pointer; }
-.ld .ld-add rect { fill: transparent; }
-.ld .ld-add text { font-size: 10px; font-weight: 500; letter-spacing: 0.14em; fill: var(--ink-muted); }
-.ld .ld-add:hover text { fill: var(--ink); }
+.node-go { position: absolute; right: 6px; bottom: -20px; z-index: 4; height: 22px; padding: 0 6px; border: var(--stroke-hair) solid var(--ink); border-radius: 0; background: var(--bg); color: var(--ink); font: 500 10.5px/1 var(--font-sans); white-space: nowrap; cursor: pointer; pointer-events: all; }
+.node-go:hover { background: var(--ink); color: var(--on-ink); }
+.node-go:focus-visible { outline: var(--stroke-bold) solid var(--focus); outline-offset: 2px; }
+@media (pointer: coarse) { .node-go { height: 36px; bottom: -34px; padding: 0 10px; font-size: 12px; } }
+.react-flow__edge.faint:not(.selected):not(:hover) .react-flow__edge-path { stroke-opacity: 0.45; }
+.react-flow__edge.faint .react-flow__edge-textbg { fill: var(--bg); }
+.react-flow__edge.faint .react-flow__edge-text { fill: var(--ink-muted); }
+.react-flow__edge.bad .react-flow__edge-textbg { fill: var(--danger); }
+.react-flow__edge.bad .react-flow__edge-text { fill: var(--on-danger); font-weight: 700; }
+.pt-custom { margin-top: var(--space-4); }
 
 /* 元素說明頁 */
 .ep { max-width: 960px; padding-top: var(--space-3); }

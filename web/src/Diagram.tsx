@@ -5,14 +5,14 @@ import dagre from "@dagrejs/dagre";
 import "@xyflow/react/dist/style.css";
 import { api } from "./api.ts";
 import type { Annotation, Diagrams, Layout, Meta, View } from "./api.ts";
-import { ALL_LINKS, buildGraph, CATEGORY_SHAPE, CUSTOM_DEFAULT, frameLabel, LINK_TOOLS, modelItems, PALETTE, PKG_TAB } from "./model.ts";
-import type { DiagramDef, GEdge, GNode, Graph, LinkTool } from "./model.ts";
-import { annotationSvg, FRAME_HEAD, frameSvg, iconSvg, nodeSvg, SCREEN } from "./shapes.ts";
+import { ALL_LINKS, buildGraph, CATEGORY_SHAPE, CUSTOM_DEFAULT, edgeText, frameLabel, LINK_TOOLS, loopSide, modelItems, PALETTE, PKG_TAB } from "./model.ts";
+import type { DiagramDef, GEdge, GNode, Graph, LinkTool, Spot } from "./model.ts";
+import { annotationSvg, bandBoxes, bandSvg, FRAME_HEAD, frameSvg, iconSvg, nodeSvg, SCREEN } from "./shapes.ts";
 import { downloadPng, downloadSvg, toSvg } from "./exportSvg.ts";
 import { PeerMarks, usePeerColor } from "./presence.tsx";
 
 /** g：模型元素的節點；a：草稿標註（便箋、外框、文字，不進模型）。 */
-type NData = { g?: GNode; a?: Annotation; editable?: boolean; onResize?: (id: string, box: { x: number; y: number; w: number; h: number }) => void };
+type NData = { g?: GNode; a?: Annotation; onGo?: (to: unknown) => void; editable?: boolean; onResize?: (id: string, box: { x: number; y: number; w: number; h: number }) => void };
 type FlowNode = Node<NData>;
 const SIDES = [Position.Top, Position.Right, Position.Bottom, Position.Left];
 
@@ -24,7 +24,10 @@ function ElementNode({ data, selected }: NodeProps<FlowNode>) {
   return (
     <div className={`sysml-node ${selected ? "is-selected" : ""}${peer ? " pz-on" : ""}`} style={{ width: g.width, height: g.height, ...(peer ? { "--pz": peer } as React.CSSProperties : {}) }}>
       {g.el && <PeerMarks id={g.id} />}
-      <svg width={g.width} height={g.height} viewBox={`0 0 ${g.width} ${g.height}`} role="img" aria-label={`${g.keyword} ${g.name}`.trim() || g.shape} dangerouslySetInnerHTML={{ __html: svg }} />
+      <svg width={g.width} height={g.height} viewBox={`0 0 ${g.width} ${g.height}`} role="img" aria-label={`${g.keyword} ${g.name}`.trim() || g.shape} dangerouslySetInnerHTML={{ __html: svg }}
+        onClick={(e) => { if ((e.target as Element).closest("a")) e.stopPropagation(); }} />
+      {g.go && <button className="node-go nodrag nopan" aria-label={`${g.go.text.replace(" ▸", "")}：${g.name}`} onClick={(e) => { e.stopPropagation(); data.onGo?.(g.go!.to); }} onDoubleClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }}>{g.go.text}</button>}
       {SIDES.map((p) => <Handle key={p} id={p} type="source" position={p} isConnectable={!!g.el} style={g.el ? undefined : { visibility: "hidden" }} />)}
     </div>
   );
@@ -61,7 +64,6 @@ function PackageNode({ id, data, selected, width, height }: NodeProps<FlowNode>)
 }
 const nodeTypes = { el: ElementNode, note: NoteNode, pkg: PackageNode };
 
-type Spot = { x: number; y: number; w?: number; h?: number };
 const PKG_PAD = 24;
 /** 套件的框：包住成員，上方留標籤頁。 */
 function boxAround(members: Box[]): Spot {
@@ -103,7 +105,7 @@ type Pt = { x: number; y: number };
 const hit = (a: Box, b: Box, m = GRID) => a.x < b.x + b.w + m && b.x < a.x + a.w + m && a.y < b.y + b.h + m && b.y < a.y + a.h + m;
 
 /** 只替新加入的節點找位置，既有節點一律不動：放在相連節點的下一層（或上一層），沒有相連的放在整張圖下方；有重疊就沿另一軸往後挪。 */
-function placeNew(graph: Graph, known: Record<string, Pt>): Record<string, Pt> {
+function placeNew(graph: Graph, known: Record<string, Pt>, first: Record<string, Pt> = {}): Record<string, Pt> {
   const out: Record<string, Pt> = {};
   const size = new Map(graph.nodes.map((n) => [n.id, n]));
   const placed: Box[] = [];
@@ -112,6 +114,9 @@ function placeNew(graph: Graph, known: Record<string, Pt>): Record<string, Pt> {
   const sign = graph.direction === "TB" || graph.direction === "LR" ? 1 : -1;
   for (const n of graph.nodes) {
     if (known[n.id] || out[n.id]) continue;
+    // 層級圖：先試版面算出的位置，空著就放那裡；會蓋到別的框才照下面的規則找
+    const spot = n.parent ? undefined : first[n.id];
+    if (spot && !placed.some((b) => hit({ ...spot, w: n.width, h: n.height }, b, SNAP))) { placed.push({ ...spot, w: n.width, h: n.height }); out[n.id] = { x: spot.x, y: spot.y }; continue; }
     const at = (id: string) => known[id] ?? out[id];
     const e = graph.edges.find((x) => (x.source === n.id && at(x.target)) || (x.target === n.id && at(x.source)));
     let p: Pt;
@@ -139,15 +144,18 @@ function sides(a: Box, b: Box, vertical: boolean): [Position, Position] {
   return (vertical ? v ?? h : h ?? v) ?? (vertical ? [Position.Bottom, Position.Top] : [Position.Right, Position.Left]);
 }
 
-function toEdge(e: GEdge, pos: Map<string, Box>, vertical: boolean, straight: boolean): Edge {
+const AT = { l: Position.Left, r: Position.Right, t: Position.Top, b: Position.Bottom };
+function toEdge(e: GEdge, pos: Map<string, Box>, vertical0: boolean, straight: boolean): Edge {
   const a = pos.get(e.source), b = pos.get(e.target);
-  const [sh, th] = a && b ? sides(a, b, vertical) : vertical ? [Position.Bottom, Position.Top] : [Position.Right, Position.Left];
+  const vertical = e.axis ? e.axis === "v" : vertical0;
+  const around = a && b ? loopSide(e, a, b) : null;
+  const [sh, th] = around ? [AT[around.side], AT[around.side]] : a && b ? sides(a, b, vertical) : vertical ? [Position.Bottom, Position.Top] : [Position.Right, Position.Left];
   return {
-    id: e.id, source: e.source, target: e.target, sourceHandle: sh, targetHandle: th, label: e.label || undefined, data: { g: e },
-    type: straight ? "straight" : "smoothstep", pathOptions: { borderRadius: 0 },
-    style: { strokeWidth: 1, strokeDasharray: e.dashed ? "6 4" : undefined }, labelBgPadding: [4, 2],
-    markerStart: e.tail === "diamond" ? "jri-diamond" : undefined,
-    markerEnd: e.head === "open" ? { type: MarkerType.Arrow, color: "currentColor", width: 18, height: 18, strokeWidth: 1.2 } : e.head === "typing" ? "jri-typing" : undefined,
+    id: e.id, source: e.source, target: e.target, sourceHandle: sh, targetHandle: th, label: edgeText(e) || undefined, data: { g: e }, className: `${e.faint ? "faint" : ""}${e.bad ? " bad" : ""}`,
+    type: straight ? "straight" : "smoothstep", pathOptions: { borderRadius: 0, ...(around ? { offset: around.gap } : {}) },
+    style: { strokeWidth: 1, strokeDasharray: e.dash ?? (e.dashed ? "6 4" : undefined) }, labelBgPadding: [4, 2],
+    markerStart: e.port ? "jri-port" : e.tail === "diamond" ? (e.rel ? "jri-diamond-full" : "jri-diamond") : undefined,
+    markerEnd: e.port ? "jri-port-to" : e.head === "open" ? { type: MarkerType.Arrow, color: "currentColor", width: 18, height: 18, strokeWidth: 1.2 } : e.head === "typing" ? "jri-typing" : undefined,
     selectable: e.remove !== null, focusable: e.remove !== null,
   } as Edge;
 }
@@ -163,6 +171,8 @@ export interface DiagramProps {
   onSelectElement: (id: string | null) => void;
   onSelectEdge: (e: GEdge | null) => void;
   onNew: (category: string, parentId: string | null) => void;
+  /** 層級圖的框上的按鈕（打開下一層、跳到表）與工具框 */
+  onGo?: (to: unknown) => void;
   onChanged: (v: View) => void;
   onError: (m: string) => void;
   /** 剛建好的自訂圖：一打開就跳出「加入既有項目」 */
@@ -174,7 +184,7 @@ export interface DiagramProps {
   framework?: { layerZh: string; cats: string[]; links: string[] };
 }
 /** 上層可以呼叫的功能：匯出這張圖；notes＝草稿標註數（有才顯示「含草稿標註」） */
-export interface DiagramHandle { exportAs: (kind: "svg" | "png", withDraft: boolean) => void; notes: number }
+export interface DiagramHandle { exportAs: (kind: "svg" | "png", withDraft: boolean) => void; notes: number; step: (dir: "undo" | "redo") => Promise<void> }
 
 export function Diagram(props: DiagramProps) {
   return <ReactFlowProvider><Canvas {...props} /></ReactFlowProvider>;
@@ -203,11 +213,14 @@ const BASIS_LINK: LinkTool = { kind: "basis", zh: "設計依據", en: "#basis", 
 const linkIconOf = (k: string): IconName => (k === "compose" ? "diamond" : ["refine", "trace", "basis"].includes(k) ? "dashed" : "line"); // 衍生是連結，畫實線
 type Moved = View & { moved: Record<string, string>; packageId: string | null; layout: Layout; diagrams: Diagrams };
 
-function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelectElement, onSelectEdge, onNew, onChanged, onError, pickOnOpen, onPicked, handle, framework }: DiagramProps) {
+function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelectElement, onSelectEdge, onNew, onGo, onChanged, onError, pickOnOpen, onPicked, handle, framework }: DiagramProps) {
   const pid = view.project.id;
   const flow = useReactFlow();
   const rf = useStoreApi();
   const custom = def.kind === "custom";
+  const layer = def.layer; // 層級圖：內容、初始位置、拉線規則由 pages/model/canvas.ts 提供
+  const goRef = useRef(onGo); goRef.current = onGo;
+  const go = useCallback((to: unknown) => goRef.current?.(to), []);
   const [layout, setLayout] = useState<Layout | null>(null);
   const catPkgs = useMemo(() => new Set(meta.categories.map((c) => c.pkg)), [meta]);
   // 剛在這張圖上建立、還沒有成員的套件與還沒有對象的註解：只要在這張圖有位置就畫出來
@@ -220,6 +233,8 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
   /** 同時選取兩個以上時的節點（元素、套件、草稿標註都算） */
   const [multi, setMulti] = useState<string[]>([]);
   const multiRef = useRef<string[]>([]);
+  /** 層級圖：框代表定義、有好幾個零件可以連時，請使用者選一個 */
+  const [choose, setChoose] = useState<null | { kind: string; list: { from: string; to: string; label: string }[] }>(null);
   /** 右鍵選單：位置相對於畫布；ask 為 true 時顯示刪除的確認 */
   const [menu, setMenu] = useState<null | { x: number; y: number; on: "pane" | "item"; ask?: boolean }>(null);
   /** 「放進新套件」：套件建立後要搬進去的項目 */
@@ -260,17 +275,17 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
 
   // 第一層工具：一般的圖用該圖固定的項目，自訂圖用釘選的項目
   // 有框架時：本層需要的元素全部列（這張圖不顯示的也能建，建好在右欄與左欄列表）；關係只列這張圖拉得出來的
-  const allowedLinks = custom ? [...ALL_LINKS, BASIS_LINK] : LINK_TOOLS[def.kind];
+  const allowedLinks = custom || layer ? [...ALL_LINKS, BASIS_LINK] : LINK_TOOLS[def.kind];
   // 自訂圖另外加上自己釘選的
   const pinned = custom ? pins : { els: [] as string[], links: [] as string[] };
   const elTools = framework ? [...new Set([...framework.cats, ...pinned.els])].filter((c) => meta.categories.some((x) => x.id === c))
     : custom ? pins.els.filter((c) => meta.categories.some((x) => x.id === c)) : PALETTE[def.kind];
   const linkTools: LinkTool[] = framework ? allowedLinks.filter((t) => framework.links.includes(t.kind) || pinned.links.includes(t.kind))
     : custom ? ALL_LINKS.filter((t) => pins.links.includes(t.kind)) : allowedLinks;
-  const shows = (c: string) => custom || PALETTE[def.kind].includes(c);
+  const shows = (c: string) => custom || !!layer || PALETTE[def.kind].includes(c);
 
   useEffect(() => { api<Layout>(`/projects/${pid}/layout`).then((l) => { layoutRef.current = l; setLayout(l); }).catch(() => setLayout({})); }, [pid]);
-  useEffect(() => { setTool("select"); setSelEdge(null); setSelNote(null); setConfirm(null); setPanel(null); setMenu(null); multiRef.current = []; setMulti([]); pending.current = null; }, [def.id]);
+  useEffect(() => { setTool("select"); setSelEdge(null); setSelNote(null); setConfirm(null); setPanel(null); setMenu(null); setChoose(null); multiRef.current = []; setMulti([]); pending.current = null; }, [def.id]);
   // 換圖時會先關掉面板（上一行），所以這裡要排在它後面
   useEffect(() => { if (pickOnOpen && custom && !readOnly) { setQuery(""); setPanel("add"); onPicked?.(); } }, [pickOnOpen, def.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -315,18 +330,39 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
     setMembers((ids) => [...ids, ...fresh.filter((x) => !ids.includes(x))]);
   }, [view.analysis, custom, setMembers]);
 
+  /** 已經向伺服器確認過位置的模型與圖 */
+  const checked = useRef<{ a: View["analysis"]; id: string } | null>(null);
   useEffect(() => {
     if (!layout) return;
+    if (layer) {
+      // 同一個定義的框從一個變成好幾個（或反過來）時代號會變：把原本的位置移過去，一個位置只給一個框
+      const old = layoutRef.current[def.id];
+      if (old) {
+        const on = new Set(graph.nodes.map((g) => g.id)), next = { ...old };
+        for (const g of graph.nodes) {
+          const from = next[g.id] ? undefined : g.was?.find((id) => next[id] && !on.has(id));
+          if (from) { next[g.id] = next[from]; delete next[from]; }
+        }
+        layoutRef.current = { ...layoutRef.current, [def.id]: next };
+      }
+      // 有框還沒有位置，可能是改了名稱或上層，伺服器已經把位置換到新代號：先重新讀取，才不會當成新的框重排
+      const seen = checked.current?.a === view.analysis && checked.current.id === def.id;
+      checked.current = { a: view.analysis, id: def.id };
+      if (!readOnly && !seen && graph.nodes.some((g) => !layoutRef.current[def.id]?.[g.id])) {
+        lastSave.current.then(() => api<Layout>(`/projects/${pid}/layout`)).then((l) => { layoutRef.current = l; setLayout(l); }).catch(() => setLayout((l) => ({ ...l })));
+        return;
+      }
+    }
     // 位置一旦決定就存起來，之後編輯模型不會重排；只有「自動排列」會整張重排。
     const saved = layoutRef.current[def.id] ?? {};
     const missing = graph.nodes.filter((g) => !saved[g.id]);
     let pos: Record<string, Spot> = saved;
     if (missing.length > 0) {
-      if (!graph.nodes.some((g) => saved[g.id])) pos = { ...saved, ...autoLayout(graph) };
+      if (!graph.nodes.some((g) => saved[g.id])) pos = { ...saved, ...(layer ? layer.arrange(graph) : autoLayout(graph)) };
       else {
         // 還沒有位置的套件：先讓成員各自就位，再用框包住它們
         const plain = { ...graph, nodes: graph.nodes.filter((g) => g.shape !== "package" || saved[g.id]) };
-        pos = { ...saved, ...placeNew(plain, saved) };
+        pos = { ...saved, ...placeNew(plain, saved, layer?.arrange(graph)) };
         for (const g of graph.nodes) {
           if (g.shape !== "package" || pos[g.id]) continue;
           const members = graph.nodes.filter((m) => m.parent === g.id && pos[m.id]).map((m) => ({ ...pos[m.id], w: m.width, h: m.height }));
@@ -338,7 +374,7 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
     const isSel = (id: string, single: boolean) => (multiRef.current.length ? multiRef.current.includes(id) : single);
     const els: FlowNode[] = graph.nodes.map((g0) => {
       const p = pos[g0.id];
-      if (g0.shape !== "package") return { id: g0.id, type: "el", position: { x: p.x, y: p.y }, data: { g: g0 }, selected: isSel(g0.id, g0.id === selectedId), selectable: !!g0.el, width: g0.width, height: g0.height };
+      if (g0.shape !== "package") return { id: g0.id, type: "el", position: { x: p.x, y: p.y }, data: { g: g0, onGo: go }, selected: isSel(g0.id, g0.id === selectedId), selectable: !!g0.el, width: g0.width, height: g0.height };
       const g = { ...g0, width: p.w ?? g0.width, height: p.h ?? g0.height };
       return { id: g.id, type: "pkg", position: { x: p.x, y: p.y }, data: { g, editable: !readOnly, onResize: onPkgResize }, selected: isSel(g.id, g.id === selectedId), connectable: false, width: g.width, height: g.height, zIndex: -1 };
     });
@@ -447,10 +483,13 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
 
   const onConnect = useCallback((c: Connection) => {
     if (readOnly || !c.source || !c.target || c.source === c.target) return;
-    const kind = tool !== "select" ? tool : (linkTools[0] ?? allowedLinks[0])?.kind;
+    const kind = tool !== "select" ? tool : layer ? layer.defaultLink(c.source, c.target) : (linkTools[0] ?? allowedLinks[0])?.kind;
     if (!kind) return;
-    act(() => api<View>(`/projects/${pid}/relations`, "POST", { kind, from: c.source, to: c.target }));
-  }, [readOnly, tool, linkTools, allowedLinks, pid, act]);
+    const ends = layer?.ends(kind, c.source, c.target) ?? { list: [{ from: c.source, to: c.target, label: "" }] };
+    if (!ends.list.length) { onError(ends.error ?? ""); return; }
+    if (ends.list.length > 1) { setPanel(null); setChoose({ kind, list: ends.list }); return; }
+    act(() => api<View>(`/projects/${pid}/relations`, "POST", { kind, from: ends.list[0].from, to: ends.list[0].to }));
+  }, [readOnly, tool, linkTools, allowedLinks, pid, act, layer, onError]);
 
   const clearSel = () => { setSelEdge(null); setSelNote(null); setConfirm(null); onSelectEdge(null); };
   /** 結束多選，只留下指定的節點（或都不選） */
@@ -484,7 +523,7 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
       return;
     }
     if (custom) pending.current = new Set(modelItems(view.analysis.elements).map((e) => e.id));
-    onNew(c, def.kind === "act" || def.kind === "stm" ? def.context : null);
+    onNew(c, layer ? layer.parentFor(c) : def.kind === "act" || def.kind === "stm" ? def.context : null);
   };
   const addNote = (type: Annotation["type"]) => {
     const r = canvasRef.current?.getBoundingClientRect();
@@ -660,31 +699,34 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
   const togglePin = (key: "els" | "links", id: string) => setPins((p) => { const next = { ...p, [key]: p[key].includes(id) ? p[key].filter((x) => x !== id) : [...p[key], id] }; store("jri.tools.custom", next); return next; });
   const toggleCollapsed = () => setCollapsed((c) => { store("jri.toolbox", { collapsed: !c }); return !c; });
 
+  // 區帶：包住目前屬於它的框，框拖到哪就跟到哪；只是背景，不能點
+  const bands = useMemo(() => (layer ? bandBoxes(layer.bands(graph), boxes(nodes)) : []), [layer, graph, nodes]);
   // 圖框：包住目前所有節點與標註，跟著內容伸縮
   const frame = useMemo(() => {
-    const boxes = nodes.map((n) => ({ x: n.position.x, y: n.position.y, w: n.data.g?.width ?? n.width ?? n.data.a?.w ?? 0, h: n.data.g?.height ?? n.height ?? n.data.a?.h ?? 0 }));
+    const boxes: Box[] = nodes.map((n) => ({ x: n.position.x, y: n.position.y, w: n.data.g?.width ?? n.width ?? n.data.a?.w ?? 0, h: n.data.g?.height ?? n.height ?? n.data.a?.h ?? 0 }));
     if (!boxes.length) return null;
+    boxes.push(...bands);
     const pad = 36;
     const x = Math.min(...boxes.map((b) => b.x)) - pad, y = Math.min(...boxes.map((b) => b.y)) - pad - FRAME_HEAD;
     const w = Math.max(...boxes.map((b) => b.x + b.w)) + pad - x, h = Math.max(...boxes.map((b) => b.y + b.h)) + pad - y;
     return { x, y, w, h, svg: frameSvg(frameLabel(def), 0, 0, w, h, SCREEN) };
-  }, [nodes, def]);
+  }, [nodes, def, bands]);
 
   const exportAs = (kind: "svg" | "png", withDraft: boolean) => {
     const placed = (flow.getNodes() as FlowNode[]).filter((n) => n.data.g).map((n) => ({ g: n.data.g!, x: n.position.x, y: n.position.y }));
     const drafts = withDraft ? notes : []; // 草稿標註不是模型的一部分，預設不輸出
     if (placed.length + drafts.length === 0) return;
-    const svg = toSvg(frameLabel(def), placed, graph.edges, vertical, straight, drafts);
+    const svg = toSvg(frameLabel(def), placed, graph.edges, vertical, straight, drafts, layer ? bandBoxes(layer.bands(graph), boxes(flow.getNodes() as FlowNode[])) : []);
     const name = `${view.project.id}-${def.code}-${def.title}`;
     if (kind === "svg") downloadSvg(svg, name); else downloadPng(svg, name).catch((e) => onError((e as Error).message));
   };
 
-  if (handle) (handle as React.MutableRefObject<DiagramHandle | null>).current = { exportAs, notes: notes.length };
+  if (handle) (handle as React.MutableRefObject<DiagramHandle | null>).current = { exportAs, notes: notes.length, step: stepHistory };
   const activeLink = allowedLinks.find((t) => t.kind === tool);
   const onKey = (e: React.KeyboardEvent) => {
     if ((e.target as HTMLElement).closest("input,textarea,select")) return;
     if ((e.key === "Delete" || e.key === "Backspace") && canDelete) { e.preventDefault(); setConfirm("selection"); }
-    if (e.key === "Escape") { setTool("select"); setConfirm(null); setPanel(null); setMenu(null); pkgFor.current = null; }
+    if (e.key === "Escape") { setTool("select"); setConfirm(null); setPanel(null); setMenu(null); setChoose(null); pkgFor.current = null; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); selectAll(); }
   };
 
@@ -773,6 +815,15 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
               onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} onBlur={(e) => rename(e.target.value)} />
           </div>
         )}
+        {choose && !panel && (
+          <div className="canvas-panel" role="dialog" aria-label="要連到哪一個零件">
+            <div className="section-head"><h2 className="section-title">要連到哪一個零件</h2><button className="tbtn" onClick={() => setChoose(null)}>取消</button></div>
+            <p className="caption">同一個定義有好幾個零件，請選「{allowedLinks.find((t) => t.kind === choose.kind)?.zh}」要連的是哪一個。</p>
+            <ul className="tree">{choose.list.map((x) => (
+              <li key={`${x.from}|${x.to}`}><button className="tree-row" disabled={busy} onClick={() => { setChoose(null); act(() => api<View>(`/projects/${pid}/relations`, "POST", { kind: choose.kind, from: x.from, to: x.to })); }}><span className="tn">{x.label}</span></button></li>
+            ))}</ul>
+          </div>
+        )}
         {panel === "more" && (
           <div className="canvas-panel" role="dialog" aria-label="更多">
             <div className="section-head"><h2 className="section-title">更多</h2><button className="tbtn" onClick={() => setPanel(null)}>關閉</button></div>
@@ -816,7 +867,7 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
                   <div className="tool-group" key={p}>
                     <span className="label">{pzh}</span>
                     {cats.map((c) => {
-                      const ok = custom || PALETTE[def.kind].includes(c.id);
+                      const ok = shows(c.id);
                       return (
                         <div className="tool-row" key={c.id}>
                           <Tool disabled={!ok} onClick={() => newElement(c.id)} icon={CATEGORY_SHAPE[c.id] ?? "usage"} text={c.zh} title={ok ? c.help : NA} />
@@ -897,6 +948,17 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
             <marker id="jri-diamond" viewBox="0 0 20 12" markerWidth="20" markerHeight="12" refX="1" refY="6" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
               <path d="M1 6 L10 1 L19 6 L10 11 Z" fill="var(--ink)" stroke="var(--ink)" strokeWidth="1" />
             </marker>
+            {/* 層級圖的組成：菱形整個在框外 */}
+            <marker id="jri-diamond-full" viewBox="0 0 20 12" markerWidth="18" markerHeight="11" refX="1" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+              <path d="M1 6 L10 1 L19 6 L10 11 Z" fill="var(--ink)" />
+            </marker>
+            {/* 介面兩端的連接埠；終點另外有箭頭 */}
+            <marker id="jri-port" viewBox="0 0 10 10" markerWidth="10" markerHeight="10" refX="5" refY="5" markerUnits="userSpaceOnUse">
+              <rect x="1" y="1" width="8" height="8" fill="var(--bg)" stroke="var(--ink)" />
+            </marker>
+            <marker id="jri-port-to" viewBox="0 0 22 12" markerWidth="22" markerHeight="12" refX="17" refY="6" orient="auto" markerUnits="userSpaceOnUse">
+              <path d="M4 2 L12 6 L4 10" fill="none" stroke="var(--ink)" strokeWidth="1.2" /><rect x="13" y="2" width="8" height="8" fill="var(--bg)" stroke="var(--ink)" />
+            </marker>
             {/* defined by：定義端為空心三角形加兩點 */}
             <marker id="jri-typing" viewBox="0 0 20 14" markerWidth="20" markerHeight="14" refX="19" refY="7" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
               <circle cx="3" cy="3" r="1.4" fill="var(--ink)" /><circle cx="3" cy="11" r="1.4" fill="var(--ink)" />
@@ -910,8 +972,8 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
             onSelectionDragStart={(e, ns) => onNodeDragStart(e, ns[0] as FlowNode, ns as FlowNode[])} onSelectionDrag={(e, ns) => onNodeDrag(e, ns[0] as FlowNode, ns as FlowNode[])} onSelectionDragStop={(e, ns) => onNodeDragStop(e, ns[0] as FlowNode, ns as FlowNode[])} onConnect={onConnect} connectionMode={ConnectionMode.Loose} nodesConnectable={!readOnly} deleteKeyCode={null}
             snapToGrid snapGrid={[SNAP, SNAP]} fitView fitViewOptions={{ padding: 0.22, maxZoom: 1 }} minZoom={0.15}
             onSelectionChange={onSelectionChange} selectionOnDrag={!coarse} panOnDrag={coarse ? true : [1, 2]} selectionMode={SelectionMode.Full} multiSelectionKeyCode={["Control", "Meta", "Shift"]}
-            onNodeClick={(e, n) => { setMenu(null); if (e.ctrlKey || e.metaKey || e.shiftKey) return; pick(n); }}
-            onNodeContextMenu={(e, n) => { if (!multiRef.current.includes(n.id)) { only(n.id); pick(n); } openMenu(e, "item"); }}
+            onNodeClick={(e, n) => { setMenu(null); if (e.ctrlKey || e.metaKey || e.shiftKey) return; if (!n.data.g?.el && n.data.g?.go) { go(n.data.g.go.to); return; } pick(n); }}
+            onNodeContextMenu={(e, n) => { if (n.data.g && !n.data.g.el) { only(null); clearSel(); onSelectElement(null); } else if (!multiRef.current.includes(n.id)) { only(n.id); pick(n); } openMenu(e, "item"); }}
             onSelectionContextMenu={(e) => openMenu(e, "item")}
             onEdgeContextMenu={(e, ed) => { const g = (ed.data as { g: GEdge }).g; if (!g.remove) { e.preventDefault(); return; } only(null); setSelNote(null); onSelectElement(null); setSelEdge(g); onSelectEdge(g); openMenu(e, "item"); }}
             onPaneContextMenu={(e) => openMenu(e as MouseEvent, "pane")} onMoveStart={() => setMenu(null)}
@@ -920,6 +982,7 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
             style={{ color: "var(--ink)" }} proOptions={{ hideAttribution: true }}>
             <Background id="minor" variant={BackgroundVariant.Dots} gap={GRID} size={1.5} color="var(--grid-dot)" />
             <Background id="major" variant={BackgroundVariant.Cross} gap={GRID * 5} size={7} lineWidth={1} color="var(--grid-cross)" />
+            {bands.length > 0 && <ViewportPortal>{bands.map((b, i) => <svg key={i} className="diagram-band" width={b.w} height={b.h} style={{ position: "absolute", left: b.x, top: b.y, overflow: "visible", pointerEvents: "none", zIndex: -1 }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: bandSvg(b, 0, 0, SCREEN) }} />)}</ViewportPortal>}
             {frame && <ViewportPortal><svg className="diagram-frame" width={frame.w} height={frame.h} style={{ position: "absolute", left: frame.x, top: frame.y, overflow: "visible", pointerEvents: "none" }} aria-hidden="true" dangerouslySetInnerHTML={{ __html: frame.svg }} /></ViewportPortal>}
           </ReactFlow>
         )}

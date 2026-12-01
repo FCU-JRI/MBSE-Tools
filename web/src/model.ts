@@ -23,14 +23,34 @@ export function modelItems(elements: Element[]): Element[] {
   return elements.filter((e) => e.category !== null && e.kind !== "ReferenceUsage" && (STRUCTURAL.has(e.category) ? e.kind === "PartDefinition" : e.kind.endsWith("Usage")));
 }
 
-export type DiagramKind = "bdd" | "req" | "act" | "ibd" | "uc" | "stm" | "custom";
+export type DiagramKind = "bdd" | "req" | "act" | "ibd" | "uc" | "stm" | "custom" | "layer";
 /**
  * code／viewDef：SysML v2 標準檢視定義的短名稱與名稱（StandardViewDefinitions）。
  * members 只有自訂圖使用：這張圖放了哪些模型項目。
+ * layer 只有層級圖使用：內容、初始位置與拉線的規則（見 pages/model/canvas.ts）。id 就是存位置與標註用的鍵。
  */
-export interface DiagramDef { id: string; kind: DiagramKind; code: string; viewDef: string; title: string; context: string | null; members?: string[] }
+export interface DiagramDef { id: string; kind: DiagramKind; code: string; viewDef: string; title: string; context: string | null; members?: string[]; layer?: LayerBase }
+export type Spot = { x: number; y: number; w?: number; h?: number };
+/** 區帶：用目前屬於它的框算出範圍，框拖到哪就跟到哪。head、foot：上下多留的空間 */
+export interface Band { label: string; ids: string[]; pad: number; head: number; foot: number }
+/** 層級圖交給畫布的資料；畫布只認得這些，不知道區帶怎麼排 */
+export interface LayerBase {
+  graph: Graph;
+  /** 代表這個元素的框（零件的使用換成定義的框），沒有就是 null */
+  boxOf: (id: string) => string | null;
+  /** 這張圖一定要畫的註解 */
+  comments: Set<string>;
+  /** 初始位置：第一次打開、按「自動排列」時用；新增的框也先試這個位置 */
+  arrange: (g: Graph) => Record<string, Spot>;
+  bands: (g: Graph) => Band[];
+  parentFor: (category: string) => string | null;
+  /** 沒選關係就拉線時要建立哪一種 */
+  defaultLink: (from: string, to: string) => string;
+  /** 兩個框之間這種關係實際要連的兩端；超過一組就請使用者選，error 是連不起來的原因 */
+  ends: (kind: string, from: string, to: string) => { list: { from: string; to: string; label: string }[]; error?: string };
+}
 const VIEW: Record<DiagramKind, [code: string, viewDef: string]> = {
-  bdd: ["GV", "GeneralView"], req: ["GV", "GeneralView"], uc: ["GV", "GeneralView"], custom: ["GV", "GeneralView"],
+  bdd: ["GV", "GeneralView"], req: ["GV", "GeneralView"], uc: ["GV", "GeneralView"], custom: ["GV", "GeneralView"], layer: ["GV", "GeneralView"],
   ibd: ["IV", "InterconnectionView"], act: ["AFV", "ActionFlowView"], stm: ["STV", "StateTransitionView"],
 };
 /** 圖框標籤：«view» 名稱 : 檢視定義。 */
@@ -49,6 +69,12 @@ export interface GNode {
   height: number;
   /** 所在的使用者套件（也在這張圖上時才有） */
   parent?: string;
+  /** 層級圖的框：自己的畫法（畫面與匯出共用） */
+  draw?: (x: number, y: number, print: boolean, selected: boolean) => string;
+  /** 層級圖的框：框上的按鈕（打開下一層、跳到表）；沒有元素的工具框，點一下也會跳轉 */
+  go?: { text: string; to: unknown };
+  /** 以前可能用過的代號：同一個定義的框從一個變成好幾個（或反過來）時，用來找回原本的位置 */
+  was?: string[];
 }
 export interface GEdge {
   id: string; source: string; target: string; kind: string; label: string;
@@ -57,9 +83,29 @@ export interface GEdge {
   tail: "diamond" | "none"; // 起點記號
   /** 刪除這條線時要做的事：刪關係，或刪掉代表它的元素。 */
   remove: { type: "relation"; kind: string; from: string; to: string } | { type: "element"; id: string } | null;
+  // 以下只有層級圖使用
+  /** source、target 是框；框代表的元素和關係的兩端不同時，這裡是真正的關係（右欄用） */
+  rel?: GEdge;
+  /** 這條線優先走水平或垂直；沒有就照整張圖的方向 */
+  axis?: "h" | "v";
+  /** 兩端從同一邊繞過去：哪一邊、第幾條 */
+  loop?: ["l" | "r" | "t" | "b", number];
+  dash?: string; faint?: boolean;
+  /** 介面：兩端畫連接埠；bad＝兩端不一致 */
+  port?: boolean; bad?: boolean;
 }
 /** reverse：排版時要反向看待的連線種類（例如追溯是由下層指向上層，上層應排在上方）。 */
 export interface Graph { nodes: GNode[]; edges: GEdge[]; direction: "TB" | "BT" | "LR" | "RL"; reverse?: string[] }
+
+type Rect = { x: number; y: number; w: number; h: number };
+/** 從同一邊繞過去的線：往上、往下繞的只在兩個框並排時使用，其他時候照一般的連接點規則。畫面與匯出共用。 */
+export function loopSide(e: GEdge, a: Rect, b: Rect): { side: "l" | "r" | "t" | "b"; gap: number } | null {
+  if (!e.loop) return null;
+  const [side, n] = e.loop, beside = a.y < b.y + b.h && b.y < a.y + a.h;
+  return side === "l" || side === "r" || beside ? { side, gap: 22 + n * 14 } : null;
+}
+/** 畫面上的標籤與匯出的標籤同一種寫法 */
+export const edgeText = (e: GEdge) => (e.bad ? `${e.label}　不一致` : e.label);
 
 /** SysML v2 的關鍵字：由元類別名稱得出，例如 PartDefinition → «part def»、UseCaseUsage → «use case»。 */
 const KEYWORD: Record<string, string> = { VerificationCaseUsage: "verification", VerificationCaseDefinition: "verification def", Comment: "comment" };
@@ -169,21 +215,24 @@ export function buildGraph(d: DiagramDef, a: Analysis, opts?: { packages: Set<st
   // 註解：說明的對象在這張圖上，或剛在這張圖上建立
   for (const c of a.elements) {
     if (c.kind !== "Comment" || c.shared) continue;
-    const about = (c.about ?? []).filter((x) => ids.has(x));
-    if (about.length === 0 && !opts.shown.has(c.id)) continue;
+    const about = [...new Set((c.about ?? []).map((x) => (d.layer ? d.layer.boxOf(x) ?? x : x)))].filter((x) => ids.has(x));
+    if (about.length === 0 && !opts.shown.has(c.id) && !d.layer?.comments.has(c.id)) continue;
     g.nodes.push(commentNode(c));
     about.forEach((x) => g.edges.push(edge(`annotate:${c.id}:${x}`, c.id, x, "annotate", "", null)));
   }
   return g;
 }
 
+export const relEdge = (r: Analysis["relations"][number], i: number): GEdge => {
+  const e = edge(`${r.kind}:${r.from}:${r.to}:${i}`, r.from, r.to, r.kind, EDGE_LABEL[r.kind] ?? "", { type: "relation", kind: r.kind, from: r.from, to: r.to });
+  // 內建的 stakeholder、actor 是需求或使用案例的參數，規範 8.2.3.21 畫成一條沒有箭頭、沒有標籤的實線
+  return r.form ? { ...e, dashed: false, head: "none", label: "" } : e;
+};
+export const composeEdge = (u: Element): GEdge => edge(`compose:${u.id}`, u.owner!, u.id, "compose", "", { type: "element", id: u.id });
+
 function baseGraph(d: DiagramDef, a: Analysis): Graph {
+  if (d.layer) return { ...d.layer.graph, nodes: d.layer.graph.nodes.map((n) => ({ ...n })), edges: [...d.layer.graph.edges] };
   const byId = new Map(a.elements.map((e) => [e.id, e]));
-  const relEdge = (r: Analysis["relations"][number], i: number): GEdge => {
-    const e = edge(`${r.kind}:${r.from}:${r.to}:${i}`, r.from, r.to, r.kind, EDGE_LABEL[r.kind] ?? "", { type: "relation", kind: r.kind, from: r.from, to: r.to });
-    // 內建的 stakeholder、actor 是需求或使用案例的參數，規範 8.2.3.21 畫成一條沒有箭頭、沒有標籤的實線
-    return r.form ? { ...e, dashed: false, head: "none", label: "" } : e;
-  };
   /**
    * 被當成參與者或利害關係人連上的節點，關鍵字改成 «actor»、«stakeholder»（規範 8.2.3.21）。
    * 同一位利害關係人在一張圖上同時有兩種身分時，用這張圖的主題決定（prefer）；自訂圖沒有主題，就維持原本的 «part»。
@@ -200,7 +249,7 @@ function baseGraph(d: DiagramDef, a: Analysis): Graph {
       const t = u.typeIds.find((x) => ids.has(x));
       if (!t) continue;
       nodes.push(makeNode(u));
-      edges.push(edge(`compose:${u.id}`, u.owner, u.id, "compose", "", { type: "element", id: u.id }));
+      edges.push(composeEdge(u));
       edges.push(edge(`define:${u.id}`, u.id, t, "define", "", null));
     }
   };
@@ -282,7 +331,7 @@ export const CUSTOM_DEFAULT = { els: ["Stakeholder", "Expectation", "SystemRequi
 export const LINK_TOOLS: Record<DiagramKind, LinkTool[]> = {
   bdd: link("compose"), ibd: link("connect"), req: link("derive", "refine", "satisfy", "trace"),
   uc: [{ kind: "trace", zh: "參與者", en: "actor", hint: "從使用案例拉到參與的利害關係人" }, ...link("include")],
-  act: link("succession"), stm: link("transition"), custom: ALL_LINKS,
+  act: link("succession"), stm: link("transition"), custom: ALL_LINKS, layer: ALL_LINKS,
 };
 export const PALETTE: Record<DiagramKind, string[]> = {
   bdd: ["System", "Subsystem", "Component", "ExternalEntity"],
@@ -291,7 +340,7 @@ export const PALETTE: Record<DiagramKind, string[]> = {
   ibd: [],
   uc: ["Stakeholder", "UseCase"],
   stm: ["Mode"],
-  custom: [],
+  custom: [], layer: [],
 };
 /** 工具列上每個類別畫成哪種圖形：結構類別是定義（方角），其餘是使用（圓角）。 */
 export const CATEGORY_SHAPE: Record<string, Shape> = { System: "def", Subsystem: "def", Component: "def", ExternalEntity: "def" };

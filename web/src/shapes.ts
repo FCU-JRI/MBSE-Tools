@@ -1,6 +1,6 @@
 // SysML v2 圖形記法（規範 8.2.3）的繪製。畫面、PNG／SVG 匯出與審查報告共用這一份，確保三者一致。
 import { PKG_TAB, wrap } from "./model.ts";
-import type { GNode, Shape } from "./model.ts";
+import type { Band, GNode, Shape } from "./model.ts";
 import type { Annotation } from "./api.ts";
 
 export interface Palette { ink: string; bg: string; muted: string }
@@ -18,6 +18,7 @@ export const pkgTabWidth = (name: string, w: number) => Math.min(w, Math.max(72,
 
 /** 在 (x, y) 畫出一個節點，大小取自節點本身。 */
 export function nodeSvg(n: GNode, x: number, y: number, c: Palette, strokeWidth = 1): string {
+  if (n.draw) return n.draw(x, y, c === PRINT, strokeWidth > 1); // 層級圖的框用自己的畫法
   const { width: w, height: h } = n;
   const cx = x + w / 2;
   const sw = `stroke="${c.ink}" stroke-width="${strokeWidth}"`;
@@ -61,6 +62,20 @@ export function nodeSvg(n: GNode, x: number, y: number, c: Palette, strokeWidth 
     }
   }
 }
+
+/** 區帶：一圈細線加標題，範圍由目前屬於它的框算出來（bandBoxes） */
+export interface BandBox { x: number; y: number; w: number; h: number; label: string }
+export function bandBoxes(bands: Band[], boxes: Map<string, { x: number; y: number; w: number; h: number }>): BandBox[] {
+  return bands.flatMap((b) => {
+    const in_ = b.ids.map((id) => boxes.get(id)).filter((v) => v !== undefined);
+    if (!in_.length) return [];
+    const x = Math.min(...in_.map((v) => v.x)) - b.pad, y = Math.min(...in_.map((v) => v.y)) - b.head;
+    const w = Math.max(...in_.map((v) => v.x + v.w)) + b.pad - x, tw = Math.ceil(textWidth(b.label, 11.8, 7.4)) + 20; // 標題比框寬就把範圍撐到放得下
+    return [{ x, y, w: Math.max(w, tw), h: Math.max(...in_.map((v) => v.y + v.h)) + b.foot - y, label: b.label }];
+  });
+}
+export const bandSvg = (b: BandBox, x: number, y: number, c: Palette): string =>
+  `<rect x="${x + 0.5}" y="${y + 0.5}" width="${b.w - 1}" height="${b.h - 1}" fill="none" stroke="${c.muted}" stroke-width="1" stroke-opacity="0.45"/>` + text(x + 8, y + 15, b.label, 11, c.muted, `font-weight="500" letter-spacing="0.06em"`);
 
 /** 草稿標註（不進模型）：便箋、虛線外框、純文字。 */
 export function annotationSvg(a: Annotation, x: number, y: number, c: Palette, strokeWidth = 1): string {

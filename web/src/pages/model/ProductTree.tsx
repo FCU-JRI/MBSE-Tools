@@ -1,18 +1,26 @@
-// 模型頁左欄（C＋D）：最上方搜尋，下面是依產品架構長成的樹。
+// 模型頁左欄：最上方搜尋（圖與所有類別的元素），下面是依產品架構長成的樹，最下面是自訂圖。
 // 第 1、2 層各一列；第 3 層每個系統可收合（可以有多個系統）；第 4 層次系統一律列出；次系統底下的第 5 層元件可收合。
 // 打開某一層時，它的上層自動展開。收合狀態是每個人的偏好，存在瀏覽器。
 import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
+import type { Diagrams, Meta, View } from "../../api.ts";
+import { label as nameOf } from "../../model.ts";
 import type { Model } from "./views.ts";
 import { viewKeyOfPart } from "./views.ts";
+import { REST } from "./place.ts";
 
-interface Props { M: Model; current: string; onView: (k: string) => void; onElement: (id: string) => void }
+interface Props {
+  view: View; meta: Meta; M: Model; current: string; /** 還沒歸到任何一層的元素數 */ rest: number; custom: Diagrams["custom"];
+  onView: (k: string) => void; onElement: (id: string) => void; /** 唯讀時沒有 */ onAddDiagram?: (title: string) => void;
+}
 
 const KEY = "jri.modelTree";
 const load = (): Record<string, boolean> => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}; } catch { return {}; } };
 const save = (o: Record<string, boolean>) => { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch { /* 只在本次有效 */ } };
 
-export function ProductTree({ M, current, onView, onElement }: Props) {
+export function ProductTree({ view, meta, M, current, rest, custom, onView, onElement, onAddDiagram }: Props) {
+  const [naming, setNaming] = useState(false);
+  const finish = (v: string) => { setNaming(false); if (v.trim()) onAddDiagram?.(v); };
   const [open, setOpen] = useState<Record<string, boolean>>(load);
   const [q, setQ] = useState("");
   // 打開某層時，把它的上層都展開
@@ -31,7 +39,10 @@ export function ProductTree({ M, current, onView, onElement }: Props) {
   );
   const row = (inner: ReactElement, t?: ReactElement | null) => <div className="pt-row">{t ?? <span className="pt-sp" />}{inner}</div>;
 
-  const hits = q.trim() ? M.list.filter((u) => u.kind !== "trade" && `${u.sn} ${u.name}`.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 40) : [];
+  const needle = q.trim().toLowerCase(), hit = (...xs: (string | null | undefined)[]) => xs.some((x) => (x ?? "").toLowerCase().includes(needle));
+  const charts = needle ? [{ k: "map", title: "模型地圖" }, ...M.views.map((v) => ({ k: v.k, title: v.title })), { k: REST, title: "還沒歸到任何一層" }, ...custom.map((c) => ({ k: c.id, title: c.title }))].filter((c) => hit(c.title)) : [];
+  const els = needle ? view.analysis.elements.filter((e) => (e.category || (M.U.has(e.id) && M.U.get(e.id)!.el.id === e.id)) && hit(e.name, e.shortName)) : [];
+  const catZh = (c: string | null) => meta.categories.find((x) => x.id === c)?.zh ?? "";
   return (
     <div className="pt">
       <div className="section">
@@ -39,9 +50,11 @@ export function ProductTree({ M, current, onView, onElement }: Props) {
       </div>
       {q.trim()
         ? <div className="section" aria-label="搜尋結果">
-            <div className="section-head"><h2 className="section-title">搜尋結果</h2><span className="label">{hits.length}</span></div>
-            {hits.length === 0 && <p className="caption">沒有符合的元素。</p>}
-            {hits.map((u) => <button key={u.id} type="button" className="tree-row" onClick={() => onElement(u.id)}><span className="tid">{u.sn}</span><span className="tn">{u.name}</span></button>)}
+            <div className="section-head"><h2 className="section-title">搜尋結果</h2><span className="label">{charts.length + els.length}</span></div>
+            {charts.length + els.length === 0 && <p className="caption">沒有符合的圖或元素。</p>}
+            {charts.map((c) => <button key={c.k} type="button" className="tree-row" aria-current={c.k === current} onClick={() => onView(c.k)}><span className="tn">{c.title}</span><span className="tc">圖</span></button>)}
+            {els.slice(0, 200).map((e) => <button key={e.id} type="button" className="tree-row" title={nameOf(e)} onClick={() => onElement(e.id)}><span className="tid">{e.shortName}</span><span className="tn">{e.name}</span><span className="tc">{catZh(e.category)}</span></button>)}
+            {els.length > 200 && <p className="caption">只列出前 200 個，請把搜尋寫得更具體。</p>}
           </div>
         : <nav className="pt-tree" aria-label="依產品架構的圖">
             <div className="section-head"><h2 className="section-title">圖（依產品架構）</h2></div>
@@ -68,6 +81,14 @@ export function ProductTree({ M, current, onView, onElement }: Props) {
                 </div>
               );
             })}
+            {(rest > 0 || current === REST) && <><div className="label pt-lv">其他</div>{row(link(REST, `還沒歸到任何一層（${rest}）`))}</>}
+            <div className="section-head pt-custom"><h2 className="section-title">自訂圖</h2><span className="label">{custom.length}</span></div>
+            {custom.map((c) => <div key={c.id}>{row(link(c.id, c.title))}</div>)}
+            {onAddDiagram ? row(naming
+              ? <input className="input" autoFocus placeholder="圖的名稱，例如：任務總覽" maxLength={60} aria-label="新自訂圖的名稱"
+                  onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") finish((e.target as HTMLInputElement).value); if (e.key === "Escape") setNaming(false); }} onBlur={(e) => finish(e.target.value)} />
+              : <button type="button" className="tbtn" onClick={() => setNaming(true)} title="自己決定放哪些項目的圖，任何類別都能放在一起">＋ 新增自訂圖</button>)
+              : custom.length === 0 && <p className="caption pt-empty">還沒有自訂圖。</p>}
           </nav>}
     </div>
   );
