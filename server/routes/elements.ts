@@ -457,7 +457,7 @@ export function mount(app: Express): void {
     if (el.kind === "PartDefinition") {
       const def = el;
       const uses = before.elements.filter((u) => u.kind === "PartUsage" && u.typeIds.includes(def.id) && find(before, u.owner)?.kind === "PartDefinition");
-      if (uses.length > 1) throw new store.UserError(`「${def.name}」被 ${uses.length} 個系統定義當成零件，請在結構分解圖上逐條修改組成線。`);
+      if (uses.length > 1) throw new store.UserError(`「${def.name}」被 ${uses.length} 個系統定義當成零件，請在模型頁的圖上逐條修改組成線。`);
       if (!target) {
         if (!uses.length) return res.json({ saved: true, selected: def.id, ...(await view(id)) });
         const u = uses[0];

@@ -75,7 +75,7 @@ function ReadPanel({ view, meta, setSel, el }: Props & { el: Element | undefined
     <>
       <div className="section">
         <div className="section-head"><h2 className="section-title">屬性</h2><span className="label">{cat?.zh ?? stereotype(el)}</span></div>
-        {el.shared && <p className="caption" style={{ marginBottom: 12 }}>來自共用元件庫，專案內不能修改。可以在結構分解圖把它拉進自己的系統。</p>}
+        {el.shared && <p className="caption" style={{ marginBottom: 12 }}>來自共用元件庫，專案內不能修改。可以在模型頁用「組成」把它放進自己的系統。</p>}
         <div className="field"><span className="label">編號</span><span className="data">{el.shortName ?? "—"}</span></div>
         <div className="field"><span className="label">名稱</span><span className="heading">{el.name}</span></div>
         {el.doc && <div className="field"><span className="label">{cat?.keyword === "requirement" ? "內容" : "說明"}</span><p className="body">{el.doc}</p></div>}
@@ -461,7 +461,7 @@ function ParentField({ view, meta, el, busy, call }: { view: View; meta: Meta; e
       <div className="field"><span className="label">上層</span>
         <span className="data">{owner ? (owner.kind === "Package" ? `套件 ${owner.name}` : label(owner)) : "—"}</span>
         <p className="caption">{el.kind === "PartDefinition"
-          ? `「${el.name}」被 ${uses.length} 個系統定義當成零件，請在結構分解圖上選那幾條組成線（菱形）逐條修改。`
+          ? `「${el.name}」被 ${uses.length} 個系統定義當成零件，請在模型頁的圖上選那幾條組成線（菱形）逐條修改。`
           : "這類項目依類別放在套件裡，沒有上層可以換；要整理分組請用圖上的「套件」。"}</p>
       </div>
     );

@@ -486,7 +486,7 @@ export function viewStats(M: Model, k: string) {
   return { lines, badge: (!decs.length ? null : hold.length ? ["喊卡中", "hold"] : ["已放行", "ok"]) as [string, string] | null, reqs: reqs.length, pend, hold };
 }
 
-/** 模型地圖：一層一列，系統 → 次系統 → 元件，點框打開那一層。列距依框高算。 */
+/** 模型地圖：一層一列，系統 → 次系統 → 元件，點兩下框打開那一層。列距依框高算。 */
 export function specMap(M: Model): Spec {
   const nodes: DNode[] = [], edges: DEdge[] = [], zones: Zone[] = [], W = 230, X0 = 600 - W / 2 + 30;
   const mk = (id: string, k: string, x: number, kw: string, name: string, tone: Tone, extra: string[] = [], el?: string): DNode => {
