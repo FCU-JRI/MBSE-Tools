@@ -53,7 +53,7 @@ export function ProductTree({ view, meta, M, current, rest, custom, onView, onEl
         ? <div className="section" aria-label="搜尋結果">
             <div className="section-head"><h2 className="section-title">搜尋結果</h2><span className="label">{charts.length + els.length}</span></div>
             {charts.length + els.length === 0 && <p className="caption">沒有符合的圖或元素。</p>}
-            {charts.map((c) => <button key={c.id} type="button" className="tree-row" aria-current={c.id === current} onClick={() => onView(c.id)}><span className="tn">{c.title}</span><span className="tc">圖</span></button>)}
+            {charts.map((c) => <button key={c.id} type="button" className="tree-row" aria-current={c.id === current} onClick={() => onView(c.id)}><span className="tid">{c.code}</span><span className="tn">{c.title}</span><span className="tc">圖</span></button>)}
             {els.slice(0, 200).map((e) => <button key={e.id} type="button" className="tree-row" title={nameOf(e)} onClick={() => onElement(e.id)}><span className="tid">{e.shortName}</span><span className="tn">{e.name}</span><span className="tc">{catZh(e.category)}</span></button>)}
             {els.length > 200 && <p className="caption">只列出前 200 個，請把搜尋寫得更具體。</p>}
           </div>
