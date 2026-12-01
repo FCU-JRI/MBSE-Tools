@@ -5,12 +5,15 @@ import { api } from "./api.ts";
 import type { Category, Element, Meta, MetaSpec, View } from "./api.ts";
 import { label, listOf, stereotype } from "./model.ts";
 import type { GEdge } from "./model.ts";
+import { REL_KIND, REL_KINDS, relationChoices } from "./relations.ts";
+import { DeletePreview, useDeletePreview } from "./DeletePreview.tsx";
 import { verdictLookup } from "./verdict.ts";
 import { VerdictTag } from "./VerdictTag.tsx";
 
 export type Selection =
   | { type: "element"; id: string }
-  | { type: "new"; category: string; parentId: string | null }
+  /** view：從模型頁的哪一張圖新增；compose：放進哪個上層（組成）；layer：層級標記。都是表單的預設值，可以改 */
+  | { type: "new"; category: string; parentId: string | null; view?: string; compose?: string | null; layer?: string }
   | { type: "edge"; edge: GEdge };
 
 // 值是 SysML v2 標準庫 VerificationMethodKind 的列舉值
@@ -24,6 +27,7 @@ export function Inspector(p: Props) {
   if (!p.view.analysis.ok) return <div className="section"><div className="section-head"><h2 className="section-title">屬性</h2></div><p className="caption">模型有錯誤，修正後才能編輯。</p></div>;
   if (p.readOnly) {
     const sel = p.sel;
+    if (sel.type === "edge") return <EdgePanel {...p} edge={sel.edge} />;
     const el = sel.type === "element" ? p.view.analysis.elements.find((e) => e.id === sel.id) : undefined;
     return <ReadPanel {...p} el={el} />;
   }
@@ -31,10 +35,11 @@ export function Inspector(p: Props) {
   if (p.sel.type === "element") {
     const sel = p.sel;
     const el = p.view.analysis.elements.find((e) => e.id === sel.id);
+    if (el?.kind === "Comment" && !el.shared) return <CommentPanel key={el.id} {...p} el={el} />;
     if (el) return <>{el.shared ? <ReadPanel {...p} el={el} /> : <EditPanel key={el.id} {...p} el={el} />}<NewButton {...p} category={el.shared ? null : el.category} /></>;
   }
-  const s = p.sel.type === "new" ? p.sel : { category: "SystemRequirement", parentId: null };
-  return <NewPanel key={`${s.category}:${s.parentId}`} {...p} category={s.category} parentId={s.parentId} />;
+  const s: Extract<Selection, { type: "new" }> = p.sel.type === "new" ? p.sel : { type: "new", category: "SystemRequirement", parentId: null };
+  return <NewPanel key={`${s.category}:${s.parentId}:${s.compose}:${s.layer}`} {...p} category={s.category} parentId={s.parentId} compose={s.compose ?? null} layer0={s.layer ?? ""} placed={s.view !== undefined} />;
 }
 
 /** 右欄最下方的「新增」（MOD-14）：選到元素時預設新增同一類別，選到線時用上次的類別。 */
@@ -116,8 +121,46 @@ function Fields({ cat, attrs, setAttrs }: { cat: Category | undefined; attrs: Re
   ))}</>;
 }
 
-function NewPanel({ view, meta, setSel, onChanged, category, parentId }: Props & { category: string; parentId: string | null }) {
+/** 註解（SysML comment）：改內容、看它說明誰、刪除 */
+function CommentPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element }) {
+  const [text, setText] = useState(el.doc), [ask, setAsk] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null), [busy, setBusy] = useState(false);
+  useEffect(() => setText(el.doc), [el.doc]);
+  const d = useDeletePreview(view.project.id, ask ? [el.id] : [], view);
+  const about = (el.about ?? []).map((x) => view.analysis.elements.find((e) => e.id === x)).filter((x): x is Element => !!x);
+  const call = async (method: string, path: string, body: Record<string, unknown>, done: string) => {
+    setBusy(true); setMsg(null);
+    try { onChanged(await api<View>(`/projects/${view.project.id}/${path}`, method, body)); setMsg({ ok: true, text: done }); } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
+  };
+  return (
+    <form className="section" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void call("PATCH", "comments", { id: el.id, text: text.trim() }, "已寫入。"); }}>
+      <div className="section-head"><h2 className="section-title">註解</h2><span className="label">{stereotype(el)}</span></div>
+      <label className="field"><span className="label">內容</span><textarea className="input" rows={5} maxLength={500} value={text} onChange={(e) => setText(e.target.value)} /></label>
+      <div className="field"><span className="label">說明的元素</span>
+        {about.map((x) => <button key={x.id} type="button" className="tbtn" style={linkStyle} onClick={() => setSel({ type: "element", id: x.id })}>{label(x)}</button>)}
+        {!about.length && <span className="caption">沒有指定元素。</span>}
+      </div>
+      <Msg m={msg} />
+      <div className="tbtn-row" style={{ paddingLeft: 0, marginTop: 8 }}>
+        <button className="btn" disabled={busy || !text.trim() || text.trim() === el.doc.trim()}>{busy ? "寫入中" : "寫入"}</button>
+        {ask ? <><button type="button" className="tbtn primary" disabled={busy || !d.ready} onClick={() => void call("POST", "elements/delete", { id: el.id }, "已刪除。")}>確定刪除</button><button type="button" className="tbtn" onClick={() => setAsk(false)}>取消</button></>
+          : <button type="button" className="tbtn" onClick={() => setAsk(true)}>刪除</button>}
+      </div>
+      {ask && <DeletePreview preview={d.preview} error={d.error} meta={meta} />}
+    </form>
+  );
+}
+
+/** 新增表單的位置：結構類選上層（組成），階段、功能、模式選所在的活動或模式，風險與決策選層級標記 */
+const PART_CATS = ["System", "Subsystem", "Component", "ExternalEntity"];
+
+function NewPanel({ view, meta, setSel, onChanged, category, parentId, compose, layer0, placed }: Props & { category: string; parentId: string | null; compose: string | null; layer0: string; placed: boolean }) {
   const cat = meta.categories.find((c) => c.id === category) ?? meta.categories[0];
+  const [into, setInto] = useState(compose ?? ""), [inside, setInside] = useState(parentId ?? ""), [layer, setLayer] = useState(layer0);
+  const usageKind = cat.keyword === "action" ? "ActionUsage" : cat.keyword === "state" ? "StateUsage" : "";
+  const wholes = PART_CATS.includes(cat.id) ? view.analysis.elements.filter((e) => e.kind === "PartDefinition" && !e.shared && PART_CATS.includes(e.category ?? "")) : [];
+  const inners = usageKind ? view.analysis.elements.filter((e) => e.kind === usageKind && !e.shared && e.category) : [];
+  const layered = cat.id === "Risk" || cat.id === "DesignDecision";
   const [name, setName] = useState("");
   const [doc, setDoc] = useState("");
   const [attrs, setAttrs] = useState<Record<string, string>>({});
@@ -128,16 +171,16 @@ function NewPanel({ view, meta, setSel, onChanged, category, parentId }: Props &
   const [busy, setBusy] = useState(false);
   const isVer = cat.keyword === "verification";
   const reqs = listOf(view.analysis.elements, "MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement", "MOP");
-  const parent = parentId ? view.analysis.elements.find((e) => e.id === parentId) : undefined;
+  const parent = !usageKind && parentId ? view.analysis.elements.find((e) => e.id === parentId) : undefined;
 
   const submit = async (ev: FormEvent) => {
     ev.preventDefault();
     setBusy(true); setMsg(null);
     try {
       const before = new Set(view.analysis.elements.map((e) => e.id));
-      const v = await api<View>(`/projects/${view.project.id}/elements`, "POST", { category: cat.id, name, doc, attrs, source: src.doc ? src : undefined, parentId: parentId ?? undefined, ...(isVer ? { verifies: verifies || undefined, method } : {}) });
+      const v = await api<View & { created?: string | null }>(`/projects/${view.project.id}/elements`, "POST", { category: cat.id, name, doc, attrs, source: src.doc ? src : undefined, parentId: (usageKind ? inside : parentId) || undefined, composeInto: into || undefined, layer: layered && layer ? layer : undefined, ...(isVer ? { verifies: verifies || undefined, method } : {}) });
       onChanged(v);
-      const created = v.analysis.elements.find((e) => !before.has(e.id) && e.name === name.trim());
+      const created = v.analysis.elements.find((e) => e.id === v.created) ?? v.analysis.elements.find((e) => !before.has(e.id) && e.name === name.trim());
       if (created) setSel({ type: "element", id: created.id });
       else { setMsg({ ok: true, text: `已新增「${name}」。` }); setName(""); setDoc(""); setAttrs({}); }
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
@@ -161,6 +204,18 @@ function NewPanel({ view, meta, setSel, onChanged, category, parentId }: Props &
       <label className="field"><span className="label">{cat.keyword === "requirement" ? "內容（用「應」字，一條一件事）" : "說明"}</span>
         <textarea className="input" rows={3} value={doc} onChange={(e) => setDoc(e.target.value)} />
       </label>
+      {wholes.length > 0 && <label className="field"><span className="label">放進哪個上層（組成）</span>
+        <select className="input" value={into} onChange={(e) => setInto(e.target.value)}><option value="">先不放進上層</option>{wholes.map((e) => <option key={e.id} value={e.id}>{label(e)}</option>)}</select>
+        <span className="caption">會在上層加一個以它為型別的零件，和新增一起儲存、一起復原。</span>
+      </label>}
+      {inners.length > 0 && <label className="field"><span className="label">放在哪個{cat.keyword === "state" ? "模式" : "任務或活動"}裡</span>
+        <select className="input" value={inside} onChange={(e) => setInside(e.target.value)}><option value="">不放在其他項目裡</option>{inners.map((e) => <option key={e.id} value={e.id}>{label(e)}</option>)}</select>
+        <span className="caption">{cat.keyword === "state" ? "轉換" : "先後順序"}只能連同一個上層裡的項目。</span>
+      </label>}
+      {layered && <label className="field"><span className="label">層級標記（@LayerTag）</span>
+        <select className="input" value={layer} onChange={(e) => setLayer(e.target.value)}>{LAYER_ZH.map(([v, zh]) => <option key={v} value={v}>{zh}</option>)}</select>
+        <span className="caption">{layer ? `會標成「${LAYER_ZH.find(([v]) => v === layer)?.[1]}」${placed && layer === layer0 ? "，和目前這張圖同一層" : ""}。` : "不寫標記，由關係自動判斷。"}</span>
+      </label>}
       <Fields cat={cat} attrs={attrs} setAttrs={setAttrs} />
       <SourceFields view={view} doc={src.doc} section={src.ref} onChange={(d, r) => setSrc({ doc: d, ref: r })} />
       {isVer && <>
@@ -193,7 +248,7 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [relKind, setRelKind] = useState("derive");
+  const [relPick, setRelKind] = useState("derive");
   const [relTo, setRelTo] = useState("");
   useEffect(() => { setName(el.name); setSn(el.shortName ?? ""); setSrc({ doc: el.attrs.sourceDoc ?? "", ref: el.attrs.sourceRef ?? "" }); setDoc(el.doc); setAttrs({ ...el.attrs }); }, [el]);
 
@@ -205,6 +260,7 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
     finally { setBusy(false); }
   };
   const save = (ev: FormEvent) => { ev.preventDefault(); call(() => api(`/projects/${pid}/elements`, "PATCH", { id: el.id, name, shortName: sn, doc, attrs, source: src }), "已寫入。"); };
+  const del = useDeletePreview(pid, confirmDelete ? [el.id] : [], view);
   const remove = async () => { if (await call(() => api(`/projects/${pid}/${el.kind === "InterfaceUsage" ? "interfaces" : "elements"}/delete`, "POST", { id: el.id }))) setSel({ type: "new", category: el.category ?? "SystemRequirement", parentId: null }); };
 
   // 全部關係種類都列（MOD-20）：先後順序、連接、狀態轉換也在這裡改，不必回圖上選線
@@ -213,8 +269,21 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
   const inn = rels.filter((r) => r.to === el.id).map((r) => ({ r, zh: relLabel(meta, r.kind, false), other: byId.get(r.from) }));
   // 「修正了」可以指向設計方案底下的候選（候選本身沒有 JRI 類別）
   const isVariant = (e: Element) => e.kind === "PartUsage" && byId.get(e.owner ?? "")?.category === "DesignAlternative";
-  const targets = els.filter((e) => (e.category || (relKind === "fix" && isVariant(e))) && e.kind !== "ReferenceUsage" && e.id !== el.id);
-  const relKinds = ["derive", "refine", "trace", "basis", "satisfy", "allocate", ...(el.category === "Risk" ? ["fix"] : [])];
+  // 可以加入的關係：和圖上拉線、伺服器同一份規則（relations.ts），只列真的可以建立的種類和對象。
+  // 同一個定義有多個使用時，每一種寫法各列一項，不自動選。選項的值是實際要連的兩端
+  const addable = useMemo(() => {
+    const cands = els.filter((e) => (e.category || isVariant(e) || /^Requirement/.test(e.kind)) && /(Usage|Definition)$/.test(e.kind) && e.kind !== "ReferenceUsage" && e.id !== el.id);
+    const home = (x: string) => { const u = byId.get(x), o = byId.get(u?.owner ?? ""); return u?.kind === "PartUsage" && o ? `${u.name}（在 ${o.name} 裡）` : u ? label(u) : ""; };
+    return new Map(REL_KINDS.map(({ kind }) => {
+      const seen = new Map<string, string>();
+      for (const e of cands) for (const c of relationChoices(view.analysis, kind, el.id, e.id)) if (!seen.has(`${c.from}|${c.to}`)) seen.set(`${c.from}|${c.to}`, c.from === el.id ? (c.to === e.id ? (e.kind === "PartUsage" ? home(e.id) : label(e)) : home(c.to)) : `${home(c.from)} → ${home(c.to)}`);
+      return [kind, [...seen]] as const;
+    }).filter(([, list]) => list.length));
+  }, [view, el.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const relKinds = REL_KINDS.map((x) => x.kind).filter((x) => addable.has(x));
+  const relKind = relKinds.includes(relPick) ? relPick : relKinds[0] ?? "";
+  const targets = addable.get(relKind) ?? [];
+  const relEnd = targets.some(([v]) => v === relTo) ? relTo : "";
   const verdict = verdictLookup(view.analysis.satisfaction)(el);
 
   return (
@@ -234,10 +303,10 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
         <div className="tbtn-row" style={{ paddingLeft: 0, marginTop: 8 }}>
           <button className="btn" disabled={busy || !dirty}>{busy ? "寫入中" : "寫入"}</button>
           {confirmDelete
-            ? <><button type="button" className="tbtn primary" onClick={remove}>確定刪除</button><button type="button" className="tbtn" onClick={() => setConfirmDelete(false)}>取消</button></>
+            ? <><button type="button" className="tbtn primary" disabled={busy || !del.ready} onClick={remove}>確定刪除</button><button type="button" className="tbtn" onClick={() => setConfirmDelete(false)}>取消</button></>
             : <button type="button" className="tbtn" onClick={() => setConfirmDelete(true)}>刪除</button>}
         </div>
-        {confirmDelete && <p className="caption" style={{ marginTop: 8 }}>會連同指向它的關係一起刪除。可從版本紀錄找回。</p>}
+        {confirmDelete && <DeletePreview preview={del.preview} error={del.error} meta={meta} />}
       </form>
 
       <div className="section closure">
@@ -262,20 +331,20 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
         {out.length + inn.length === 0 && <p className="caption">還沒有關係。</p>}
         <div className="row" style={{ marginTop: 12 }}>
           <label className="field" style={{ flex: "0 0 5.5rem", minWidth: 0 }}><span className="label">類型</span>
-            <select className="input" value={relKind} onChange={(e) => setRelKind(e.target.value)}>{relKinds.map((k) => <option key={k} value={k}>{meta.relations[k]?.zh}</option>)}</select>
+            <select className="input" value={relKind} onChange={(e) => setRelKind(e.target.value)}>{relKinds.map((k) => <option key={k} value={k}>{relName(meta, k)}</option>)}</select>
           </label>
           <label className="field"><span className="label">對象</span>
-            <select className="input" value={relTo} onChange={(e) => setRelTo(e.target.value)}><option value="">請選擇</option>{targets.map((t) => <option key={t.id} value={t.id}>{label(t)}</option>)}</select>
+            <select className="input" value={relEnd} onChange={(e) => setRelTo(e.target.value)}><option value="">請選擇</option>{targets.map(([v, zh]) => <option key={v} value={v}>{zh}</option>)}</select>
           </label>
         </div>
-        <p className="caption">{meta.relations[relKind]?.help}</p>
-        <div><button className="tbtn primary" disabled={!relTo || busy} onClick={async () => { if (await call(() => api(`/projects/${pid}/relations`, "POST", { kind: relKind, from: el.id, to: relTo }))) setRelTo(""); }}>加入關係</button></div>
+        <p className="caption">{relKind ? meta.relations[relKind]?.help ?? `${REL_KIND.get(relKind)?.hint}。` : "目前沒有可以加入的關係。"}</p>
+        <div><button className="tbtn primary" disabled={!relEnd || busy} onClick={async () => { const [from, to] = relEnd.split("|"); if (await call(() => api(`/projects/${pid}/relations`, "POST", { kind: relKind, from, to }))) setRelTo(""); }}>加入關係</button></div>
       </div>
     </>
   );
 }
 
-function EdgePanel({ view, meta, setSel, onChanged, edge }: Props & { edge: GEdge }) {
+function EdgePanel({ readOnly, view, meta, setSel, onChanged, edge }: Props & { edge: GEdge }) {
   const byId = new Map(view.analysis.elements.map((e) => [e.id, e]));
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -315,8 +384,8 @@ function EdgePanel({ view, meta, setSel, onChanged, edge }: Props & { edge: GEdg
         {b && <button className="tbtn" style={{ textTransform: "none", letterSpacing: 0, fontSize: 14, justifyContent: "flex-start" }} onClick={() => setSel({ type: "element", id: b.id })}>{label(b)}</button>}
       </div>
       <Msg m={msg} />
-      {(edge.remove || edge.kind === "verify") && <div style={{ marginTop: 12 }}><button className="tbtn primary" disabled={busy} onClick={remove}>移除這條關係</button></div>}
-      {changeable && a && b && <EdgeChange view={view} meta={meta} edge={edge} a={a} b={b} usage={usage} lower={lower} busy={busy} call={call} verifiesOf={verifiesOf} onDone={() => setSel({ type: "element", id: a.id })} />}
+      {!readOnly && (edge.remove || edge.kind === "verify") && <div style={{ marginTop: 12 }}><button className="tbtn primary" disabled={busy} onClick={remove}>移除這條關係</button></div>}
+      {!readOnly && changeable && a && b && <EdgeChange view={view} meta={meta} edge={edge} a={a} b={b} usage={usage} lower={lower} busy={busy} call={call} verifiesOf={verifiesOf} onDone={() => setSel({ type: "element", id: a.id })} />}
       {!changeable && edge.kind === "define" && <p className="caption" style={{ marginTop: 12 }}>這條是零件的型別線，跟著組成線走：選上面那條組成線（菱形）就能改。</p>}
     </div>
   );
@@ -522,13 +591,13 @@ function Interfaces({ view, el, busy, call, setSel }: { view: View; el: Element;
   const parts = els.filter((e) => e.kind === "PartUsage" && e.owner === el.id);
   const list = els.filter((e) => e.kind === "InterfaceUsage" && e.owner === el.id);
   const [f, setF] = useState({ a: "", b: "", name: "", kind: "機械", pname: "", pa: "", pb: "", unit: "" });
-  if (parts.length < 2 && list.length === 0) return null;
+  if (parts.length < 2 && list.length === 0) return null; // 至少要兩個零件
   const add = async () => {
     const params = f.pname.trim() ? [{ name: f.pname, a: f.pa, b: f.pb, unit: f.unit }] : [];
     if (await call(() => api(`/projects/${pid}/interfaces`, "POST", { system: el.id, a: f.a, b: f.b, name: f.name, kind: f.kind, params }), "已新增介面。")) setF({ a: "", b: "", name: "", kind: "機械", pname: "", pa: "", pb: "", unit: "" });
   };
   return (
-    <div className="field">
+    <div className="field" data-section="interfaces">
       <span className="label">介面（{list.length}）</span>
       {list.map((x) => <button key={x.id} type="button" className="tbtn" style={{ justifyContent: "flex-start" }} onClick={() => setSel({ type: "element", id: x.id })}>{label(x)}　<span className="faint">{x.attrs.kind ?? ""}・{({ exists: "存在", tentative: "暫定", frozen: "凍結" } as Record<string, string>)[x.attrs.maturity ?? ""] ?? ""}</span></button>)}
       {parts.length >= 2 && <>

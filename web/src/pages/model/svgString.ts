@@ -71,6 +71,12 @@ const tagSvg = (x: number, y: number, t: string, kind: string) =>
 /** screen：畫面上才畫 CAD 縮圖與「開啟 CAD」連結；匯出檔不嵌外部圖片，維持方塊配置圖 */
 export function nodeSvg(n: DNode, selected = false, screen = false): string {
   const h = nodeH(n), out: string[] = [], rx = n.frame || n.def ? 0 : 10;
+  if (n.note) {
+    // 註解：折角框，和原本 SysML 圖的 comment 同一種畫法
+    const f = 12, r = n.x + n.w;
+    return `<path d="M${n.x} ${n.y} H${r - f} L${r} ${n.y + f} V${n.y + h} H${n.x} Z" class="n${selected ? " is-sel" : ""}"/><path d="M${r - f} ${n.y} V${n.y + f} H${r}" class="n-inner"/>`
+      + text(n.x + n.w / 2, n.y + 16, n.kw ?? "", "kw") + n.lines.map((s, i) => text(n.x + 10, n.y + 36 + i * LINE_H, s, "ln", "start")).join("");
+  }
   out.push(`<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${h}" rx="${rx}" class="n n-${n.frame ? "frame" : n.tone}${selected ? " is-sel" : ""}"/>`);
   if (n.frame) return out.join("") + text(n.x + 10, n.y + 17, `${n.kw ?? ""}  ${n.name}`, "kw", "start");
   // 往下交：雙線框
@@ -108,7 +114,7 @@ function blocksSvg(n: DNode, sy: number, h: number, screen: boolean): string {
   return out.join("");
 }
 
-function edgePath(e: DEdge, N: Map<string, DNode>): { d: string; pts: [number, number][] } | null {
+export function edgePath(e: DEdge, N: Map<string, DNode>): { d: string; pts: [number, number][] } | null {
   let pts = e.pts;
   if (!pts) {
     const a = N.get(e.f ?? ""), b = N.get(e.t ?? "");
@@ -131,6 +137,10 @@ function edgeSvg(e: DEdge, N: Map<string, DNode>): [line: string, label: string]
   const p = edgePath(e, N);
   if (!p) return ["", ""];
   if (e.k === "trace") return [`<path d="${p.d}" class="e trace"/>`, ""];
+  if (e.k === "link") {
+    const m = e.mark === "diamond" ? ` marker-start="url(#ld-dm)"` : e.mark === "none" ? "" : ` marker-end="url(#ld-ar)"`;
+    return [`<path d="${p.d}" class="e${e.dash ? " dep" : ""}"${m}/>`, e.label ? text(e.lx ?? 0, e.ly ?? 0, e.label, "elab") : ""];
+  }
   const dash = e.k === "derive" || e.k === "satisfy" || e.k === "dep", pts = p.pts;
   const lab: string[] = [];
   const out = [`<path d="${p.d}" class="e${dash ? " dep" : ""}${e.k === "fb" ? " fb" : ""}" ${e.k === "comp" ? `marker-start="url(#ld-dm)"` : `marker-end="url(#ld-ar)"`}/>`];
@@ -146,6 +156,9 @@ function edgeSvg(e: DEdge, N: Map<string, DNode>): [line: string, label: string]
   }
   return [out.join(""), lab.join("")];
 }
+
+/** 畫在框下面的線：追溯，以及關係線與註解的虛線 */
+export const isUnder = (e: DEdge) => e.k === "trace" || !!e.under;
 
 /** 區帶：上緣一條髮絲線加標題，沒有框和底色 */
 export const backSvg = (spec: Spec): string => [
@@ -171,6 +184,6 @@ export function specToSvg(spec: Spec, opts: { xml?: boolean } = {}): string {
   return (opts.xml ? `<?xml version="1.0" encoding="UTF-8"?>\n` : "")
     + `<svg xmlns="http://www.w3.org/2000/svg" class="ld" viewBox="${-m} ${-m} ${WIDTH + m * 2} ${H + m * 2}" width="${WIDTH + m * 2}" height="${H + m * 2}" role="img" aria-label="${esc(spec.label)}">`
     + `<style>${diagramCss(PRINT)}</style><defs>${DEFS}</defs><rect x="${-m}" y="${-m}" width="${WIDTH + m * 2}" height="${H + m * 2}" fill="${PRINT.bg}"/>`
-    + backSvg(spec) + edgesSvg(spec.edges.filter((e) => e.k === "trace"), N)
-    + spec.nodes.map((n) => nodeSvg(n)).join("") + edgesSvg(spec.edges.filter((e) => e.k !== "trace"), N) + `</svg>`;
+    + backSvg(spec) + edgesSvg(spec.edges.filter(isUnder), N)
+    + spec.nodes.map((n) => nodeSvg(n)).join("") + edgesSvg(spec.edges.filter((e) => !isUnder(e)), N) + `</svg>`;
 }

@@ -96,7 +96,7 @@ test("次系統圖：狀態標籤、回頭修正線、計算框帶入模型值",
   assert.match(calc, /2×5 \+ 1×0 = 10/, "加權總分用調整後分數");
   assert.match(calc, /3×4 = 12 → 1×4 = 4/);
   assert.equal(s.zones!.length, 3);
-  assert.deepEqual(s.zones![0].add, [{ label: "需求", category: "SubsystemRequirement" }]);
+  assert.ok(s.zones!.every((z) => !("add" in z)), "區帶的「＋」改由左側工具列提供（MOD-40）");
 });
 
 test("系統圖：介面兩端不一致有標記；TPM 只取專案啟用的節點", () => {

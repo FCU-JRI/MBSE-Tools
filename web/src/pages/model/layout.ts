@@ -4,6 +4,7 @@
 import type { TableGroup } from "../../workspace.ts";
 import type { Model, U } from "./views.ts";
 import { GATE_ZH, viewKeyOfPart } from "./views.ts";
+import type { GEdge } from "../../model.ts";
 
 export type Tone = "in" | "build" | "out" | "table" | "frame";
 export type Go = { view: string } | { el: string } | { table: TableGroup };
@@ -13,15 +14,23 @@ export interface DNode {
   def?: boolean; frame?: boolean; badge?: [string, string] | null; blocks?: Block[]; caption?: string[]; go?: Go; el?: string;
   /** 設計示意這一版的 CAD（@CadLink）：圖片網址就畫縮圖，其他給連結 */
   cad?: { url: string; version: string; image: boolean };
+  /** 工具產生的框（〔表〕比較、衝突）：有對應的元素，但只能跳到表格，不能選取或連線 */
+  tool?: boolean;
+  /** 註解（SysML comment）：折角框 */
+  note?: boolean;
 }
 export interface DEdge {
-  f?: string; t?: string; fs?: Side; ts?: Side; fo?: number; to?: number; k: "rel" | "flow" | "derive" | "trace" | "fb" | "comp" | "iface" | "satisfy" | "dep";
+  /** 這條線代表的關係（可以選取、修改、刪除）。沒有的是工具為了說明流程畫的線。由 lines.ts 對上 */
+  rel?: GEdge;
+  /** 這條線代表的元素（介面） */
+  el?: string;
+  /** 關係線：虛線、兩端的記號；under＝畫在框的下面 */
+  dash?: boolean; mark?: "open" | "diamond" | "none"; under?: boolean;
+  f?: string; t?: string; fs?: Side; ts?: Side; fo?: number; to?: number; k: "rel" | "flow" | "derive" | "trace" | "fb" | "comp" | "iface" | "satisfy" | "dep" | "link";
   label?: string; pts?: [number, number][]; mx?: number; my?: number; bad?: boolean; /** 「不一致」放在標籤上面（右邊放不下時） */ over?: boolean; lx?: number; ly?: number; la?: "start" | "middle" | "end";
 }
 type Side = "l" | "r" | "t" | "b";
-/** 區帶右上角的「新增」：要新增的類別（右欄打開新增表單） */
-export interface Add { label: string; category: string }
-export interface Zone { y: number; h: number; label: string; add?: Add[] }
+export interface Zone { y: number; h: number; label: string }
 export interface Spec { label: string; nodes: DNode[]; edges: DEdge[]; zones?: Zone[]; heads?: { x: number; y: number; t: string }[] }
 
 export const WIDTH = 1200;
@@ -113,13 +122,13 @@ export function box(M: Model, e: U, x: number, y: number, w: number, o: { tone?:
       if (e.from.length) L.push(clip("← «derive» " + e.from.map(name).join("、"), w)); if (e.basis.length) L.push(clip("#basis " + e.basis.map(name).join("、"), w));
       n.badge = stBadge(e.st); break;
     case "alt": n.kw = `«variation ${e.vkind || "part"} def» ${e.sn}`; n.def = true; e.variants.forEach((v) => L.push(clip((v.picked ? "✓ " : "✗ ") + v.name, w))); break;
-    case "trade": n.kw = "〔表〕方案比較 " + e.sn; n.tone = "table"; n.go = { table: "trade" };
+    case "trade": n.kw = "〔表〕方案比較 " + e.sn; n.tone = "table"; n.tool = true; n.go = { table: "trade" };
       e.variants.forEach((v) => { const t0 = tradeTotal(e, v, false), t1 = Object.keys(v.adj).length ? tradeTotal(e, v, true) : null; L.push(clip(`${v.name}：${fmt(t0)}${t1 != null ? " → " + fmt(t1) : ""}`, w)); });
       if (e.merged.length) L.push(clip("歸併 " + e.merged.map(name).join("、"), w)); break;
     case "risk": { n.kw = "〔表〕風險 " + e.sn; n.tone = "table"; n.go = { table: "fmea" }; const s0 = score(e.L, e.C), s1 = score(e.L2, e.C2); L.push(`分數 ${s0 ?? "?"} → ${s1 ?? "?"}　${e.state}`); W("緩解：" + e.mitig, 2); break; }
     case "decision": n.kw = "«@DesignDecision» " + e.sn; if (e.chosen) W("選 " + e.chosen, 2); if (e.by) L.push("decidedBy " + e.by); if (e.on) L.push("decidedOn " + e.on);
       if (e.gate === "hold") W("喊卡：" + e.holdWhy, 2); n.badge = e.gate === "ok" ? ["已放行", "ok"] : ["喊卡中", "hold"]; break;
-    case "conflict": n.kw = "〔表〕衝突 " + e.sn; n.tone = "table"; n.go = { table: "conflicts" }; W(e.text, 2); L.push(clip(e.state, w)); break;
+    case "conflict": n.kw = "〔表〕衝突 " + e.sn; n.tone = "table"; n.tool = true; n.go = { table: "conflicts" }; W(e.text, 2); L.push(clip(e.state, w)); break;
     case "part": n.kw = "«part» " + e.sn; n.tone = "out"; L.push(`配額 ${fmt(e.alloc)}／目前 ${fmt(e.mass)} kg`); if (e.owner) L.push(clip("負責 " + e.owner, w));
       if (M.V.has(viewKeyOfPart(e.id))) { L.push("▸ 打開下一層"); n.go = { view: viewKeyOfPart(e.id) }; } break;
     case "action": n.kw = "«action» " + e.sn; n.tone = "out"; W(e.text, 3); break;
@@ -188,7 +197,7 @@ function loopBand(M: Model, y0: number, els: U[], ctx: Ctx) {
   rc.nodes.filter((n) => fixApplies(M.U.get(n.id)!)).forEach((n, i) => {
     if (!nA) return;
     const [x1, y1] = anchor(n, "l", 0.8), bx = nA.x + 34 + i * Math.min(40, 180 / Math.max(1, rc.nodes.length)), abot = nA.y + nodeH(nA);
-    if (y1 > abot + 8) edges.push({ k: "fb", pts: [[x1, y1], [bx, y1], [bx, abot]], label: i === 0 ? "回頭修正" : "", lx: bx - 6, ly: y1 - 6, la: "end" });
+    if (y1 > abot + 8) edges.push({ k: "fb", f: n.id, t: nA.id, pts: [[x1, y1], [bx, y1], [bx, abot]], label: i === 0 ? "回頭修正" : "", lx: bx - 6, ly: y1 - 6, la: "end" });
   });
   if (nT && nD) edges.push({ k: "rel", pts: [[nT.x + nT.w, y0 + TOP], [nD.x, y0 + TOP]] });
   const R2 = designRow(M, bottom + 50, els, ctx, { nT, nD, risks: rc.nodes });
@@ -339,6 +348,7 @@ function archBand(M: Model, y0: number, ownerId: string, decNode: DNode | null, 
   nodes.push(on);
   const py = y0 + nodeH(on) + 56, n = ch.length || 1, gap = 18, w = Math.min(230, (1150 - (n - 1) * gap) / n), x0 = 600 - (n * w + (n - 1) * gap) / 2;
   const row = ch.map((p, i) => box(M, p, x0 + i * (w + gap), py, w));
+  row.forEach((r, i) => { const n = ch.slice(0, i).filter((p) => p.id === ch[i].id).length; if (n) r.id += `#${n + 1}`; }); // 同一個定義有多個零件：每個框的代號不能重複
   const rh = Math.max(40, ...row.map(nodeH)); row.forEach((r) => (r.hfix = rh)); nodes.push(...row);
   row.forEach((r) => edges.push({ f: on.id, fs: "b", t: r.id, ts: "t", k: "comp", my: py - 24 }));
   if (decNode) edges.push({ f: (adoptNode ?? decNode).id, fs: "b", fo: 0.5, t: on.id, ts: "t", to: 0.15, k: "rel", label: "採用 " + (M.U.get(decNode.id)?.sn ?? ""), my: y0 - 18 });
@@ -366,14 +376,12 @@ function archBand(M: Model, y0: number, ownerId: string, decNode: DNode | null, 
       start = g.x + (g.w - textW(shown, 10)) / 2;
       if (over) lane += 22;
     }
-    edges.push({ k: "iface", bad, over, pts: [[xa, a.y + rh], [xa, lane], [xb, lane], [xb, b.y + rh]], label: shown, lx: start, ly: lane - 6, la: "start" });
+    edges.push({ k: "iface", el: f.el.id, bad, over, pts: [[xa, a.y + rh], [xa, lane], [xb, lane], [xb, b.y + rh]], label: shown, lx: start, ly: lane - 6, la: "start" });
     lane += 28;
   });
   return { nodes, edges, bottom: lane };
 }
 
-const REQ_CAT: Record<number, string> = { 3: "SystemRequirement", 4: "SubsystemRequirement", 5: "ComponentRequirement" };
-const LOOP_ADD: Add[] = [{ label: "方案", category: "DesignAlternative" }, { label: "風險", category: "Risk" }, { label: "決策", category: "DesignDecision" }];
 const loopLabel = "設計迴圈（提案 → 方案分析 → FMEA → 是否解決 → CAD／示意 → 計算 → 是否符合需求）";
 
 /** 第 1 層：追溯欄位圖 */
@@ -401,7 +409,7 @@ export function specL1(M: Model): Spec {
     edges.push({ f: L, fs: "r", t: R, ts: "l", k: "trace" });
   }
   const bottom = Math.max(60, ...nodes.map((n) => n.y + nodeH(n)));
-  return { label: "第 1 層　任務定義", nodes, edges, heads, zones: [{ y: 0, h: bottom + 4, label: "從需求書追溯到任務需求", add: [{ label: "利害關係人", category: "Stakeholder" }, { label: "期望", category: "Expectation" }, { label: "使用案例", category: "UseCase" }, { label: "需要", category: "Need" }, { label: "目標", category: "Goal" }, { label: "MOE", category: "MOE" }, { label: "任務需求", category: "MissionRequirement" }] }] };
+  return { label: "第 1 層　任務定義", nodes, edges, heads, zones: [{ y: 0, h: bottom + 4, label: "從需求書追溯到任務需求" }] };
 }
 
 /** 第 2 層：設計迴圈＋剖面節點＋模式 */
@@ -431,14 +439,14 @@ export function specL2(M: Model, live: Live | null = null): Spec {
   nodes.push(...sn);
   for (const [list, y, dir] of [[fwd, sy, -1], [back, sy + sh, 1]] as const) {
     const xs = portXs(list.map((t) => ({ a: sn[t.i], b: sn[t.j] })), 40);
-    [...xs].sort((p, q) => Math.abs(p.xa - p.xb) - Math.abs(q.xa - q.xb)).forEach(({ xa, xb }, n) => {
+    xs.map((x, i) => ({ ...x, ...list[i] })).sort((p, q) => Math.abs(p.xa - p.xb) - Math.abs(q.xa - q.xb)).forEach(({ xa, xb, i, j }, n) => {
       const ly = y + dir * (14 + n * LANE);
-      edges.push({ k: "flow", pts: [[xa, y], [xa, ly], [xb, ly], [xb, y]] });
+      edges.push({ k: "flow", f: sn[i].id, t: sn[j].id, pts: [[xa, y], [xa, ly], [xb, ly], [xb, y]] });
     });
   }
   return { label: "第 2 層　任務剖面", nodes, edges, zones: [
-    { y: 10, h: loopBottom - 10, label: loopLabel, add: LOOP_ADD },
-    { y: loopBottom + 10, h: sy + sh + foot + 14 - loopBottom, label: "任務剖面（決策後展開）：每個節點要做到什麼・模式", add: [{ label: "剖面節點", category: "MissionPhase" }, { label: "模式", category: "Mode" }] },
+    { y: 10, h: loopBottom - 10, label: loopLabel },
+    { y: loopBottom + 10, h: sy + sh + foot + 14 - loopBottom, label: "任務剖面（決策後展開）：每個節點要做到什麼・模式" },
   ] };
 }
 
@@ -463,9 +471,9 @@ export function specArch(M: Model, k: string, live: Live | null = null): Spec {
   nodes.push(...A.nodes); edges.push(...A.edges);
   const zh = v.layer === 3 ? "系統需求（依剖面節點寫）" : v.layer === 4 ? "次系統需求（«derive» 上層需求＋#basis）" : "元件需求";
   return { label: v.title, nodes, edges, zones: [
-    { y: 10, h: rb - 10, label: zh, add: [{ label: "需求", category: REQ_CAT[v.layer] ?? "ComponentRequirement" }] },
-    { y: rb + 10, h: lb - rb - 10, label: loopLabel, add: LOOP_ADD },
-    { y: lb + 10, h: A.bottom - lb + 6, label: "架構・介面・配額（決策後展開）", add: [{ label: v.layer >= 4 ? "元件" : "次系統", category: v.layer >= 4 ? "Component" : "Subsystem" }] },
+    { y: 10, h: rb - 10, label: zh },
+    { y: rb + 10, h: lb - rb - 10, label: loopLabel },
+    { y: lb + 10, h: A.bottom - lb + 6, label: "架構・介面・配額（決策後展開）" },
   ] };
 }
 
@@ -481,8 +489,8 @@ export function viewStats(M: Model, k: string) {
 /** 模型地圖：一層一列，系統 → 次系統 → 元件，點框打開那一層。列距依框高算。 */
 export function specMap(M: Model): Spec {
   const nodes: DNode[] = [], edges: DEdge[] = [], zones: Zone[] = [], W = 230, X0 = 600 - W / 2 + 30;
-  const mk = (id: string, k: string, x: number, kw: string, name: string, tone: Tone, extra: string[] = []): DNode => {
-    const s = viewStats(M, k); return { id, x, y: 0, w: W, kw, name, lines: [...s.lines, ...extra], tone, badge: s.badge, go: { view: k } };
+  const mk = (id: string, k: string, x: number, kw: string, name: string, tone: Tone, extra: string[] = [], el?: string): DNode => {
+    const s = viewStats(M, k); return { ...(el ? { el } : {}), id, x, y: 0, w: W, kw, name, lines: [...s.lines, ...extra], tone, badge: s.badge, go: { view: k } };
   };
   const mass = (u: U) => `質量 ${fmt(u.mass)}／配額 ${fmt(u.alloc)} kg`;
   const subs = M.systems.flatMap((s) => M.drillKids(s.id).map((p) => [s, p] as const));
@@ -505,16 +513,16 @@ export function specMap(M: Model): Spec {
     const xs = M.drillKids(s.id).map((p) => subX.get(p.id)!);
     const cx = xs.length ? (Math.min(...xs) + Math.max(...xs) + W) / 2 - W / 2 : X0 + si * (W + gap);
     edges.push({ f: "m2", fs: "b", t: "s:" + s.id, ts: "t", k: "flow", label: "剖面產出" });
-    return mk("s:" + s.id, viewKeyOfPart(s.id), cx, "«part def» " + s.sn, s.name, "out", [mass(s)]);
+    return mk("s:" + s.id, viewKeyOfPart(s.id), cx, "«part def» " + s.sn, s.name, "out", [mass(s)], s.id);
   }));
   row("第 4 層　次系統", subs.map(([s, p]) => {
     const others = p.kids.filter((c) => !M.V.has(viewKeyOfPart(c))).length;
     edges.push({ f: "s:" + s.id, fs: "b", t: "b:" + p.id, ts: "t", k: "comp" });
-    return mk("b:" + p.id, viewKeyOfPart(p.id), subX.get(p.id)!, "«part» " + p.sn, p.name, "out", [mass(p), `其他零件 ${others} 個`]);
+    return mk("b:" + p.id, viewKeyOfPart(p.id), subX.get(p.id)!, "«part» " + p.sn, p.name, "out", [mass(p), `其他零件 ${others} 個`], p.id);
   }));
   row("第 5 層　元件", [], subs.map(([, p]) => M.drillKids(p.id).map((c) => {
     edges.push({ f: "b:" + p.id, fs: "b", t: "c:" + c.id, ts: "t", k: "comp" });
-    return mk("c:" + c.id, viewKeyOfPart(c.id), subX.get(p.id)!, "«part» " + c.sn, c.name, "out", [mass(c)]);
+    return mk("c:" + c.id, viewKeyOfPart(c.id), subX.get(p.id)!, "«part» " + c.sn, c.name, "out", [mass(c)], c.id);
   })));
   return { label: "模型地圖", nodes, edges, zones };
 }

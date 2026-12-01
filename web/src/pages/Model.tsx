@@ -1,27 +1,29 @@
 // 模型（C＋D，照框架示意重做）：預設打開「模型地圖」，一層一列；點框打開那一層的層級圖。
 // 左欄是產品架構樹，中間是固定區帶、自動排版的層級圖或元素說明頁，右欄編輯，原始碼收成下方抽屜。
-// 圖上不拉線、不拖拉；新增用各區帶右上的「＋」或右欄。名稱列「匯出 ▾」匯出目前這張層級圖（SVG／PNG）。
+// 圖上編輯（工具列、選取、拉線、改名、刪除…）在 LayerEditor；位置自動排版，不能拖拉。名稱列「匯出 ▾」匯出目前這張層級圖（SVG／PNG）。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api.ts";
 import type { View } from "../api.ts";
 import { SourceTab } from "../SourceTab.tsx";
 import { Columns, SelectionPane } from "../layout.tsx";
-import type { PageProps, TableGroup } from "../workspace.ts";
+import type { PageProps } from "../workspace.ts";
 import { downloadPng, downloadSvg } from "../download.ts";
 import { buildModel } from "./model/views.ts";
 import type { Model } from "./model/views.ts";
 import { specFor, viewStats } from "./model/layout.ts";
-import type { Add, Go, Live, Spec } from "./model/layout.ts";
+import type { Live, Spec } from "./model/layout.ts";
+import { LayerEditor } from "./model/LayerEditor.tsx";
+import { withRelations } from "./model/lines.ts";
+import { newDefaults, placing, REST, specRest, withExtras } from "./model/place.ts";
 import { fwOf } from "../Process.tsx";
-import { LayerDiagram } from "./model/LayerDiagram.tsx";
 import { specToSvg } from "./model/svgString.ts";
 import { ProductTree } from "./model/ProductTree.tsx";
 import { ElementPage } from "./model/ElementPage.tsx";
 import "./model.css";
 
-/** spot.diagramId：map＝模型地圖、L1／L2／p:<零件定義 id>＝那一層、e:<元素 id>＝元素說明頁。其他（舊版的圖代號）一律回到模型地圖。 */
+/** spot.diagramId：map＝模型地圖、rest＝還沒歸到任何一層、L1／L2／p:<零件定義 id>＝那一層、e:<元素 id>＝元素說明頁。其他（舊版的圖代號）一律回到模型地圖。 */
 function current(M: Model, k: string): string {
-  if (k === "map" || M.V.has(k)) return k;
+  if (k === "map" || k === REST || M.V.has(k)) return k;
   if (k.startsWith("e:") && M.U.has(k.slice(2))) return k;
   return "map";
 }
@@ -29,6 +31,7 @@ function current(M: Model, k: string): string {
 export function ModelPage(p: PageProps) {
   const { id, view, readOnly } = p;
   const M = useMemo(() => buildModel(view), [view]);
+  const P = useMemo(() => placing(view, M, p.meta.categories.map((c) => c.id)), [view, M, p.meta]);
   const k = current(M, p.spot.diagramId);
   const open = useCallback((to: string) => p.setSpot({ diagramId: to }), [p.setSpot]); // eslint-disable-line react-hooks/exhaustive-deps
   const selectedId = p.sel?.type === "element" ? p.sel.id : null;
@@ -48,12 +51,8 @@ export function ModelPage(p: PageProps) {
     return () => { off = true; };
   }, [id, view, fmeaThreshold]);
 
-  const onGo = (g: Go) => {
-    if ("view" in g) open(g.view);
-    else if ("table" in g) p.go("tables", g.table as TableGroup);
-    else p.setSel({ type: "element", id: g.el });
-  };
-  const onAdd = readOnly ? undefined : (a: Add) => p.setSel({ type: "new", category: a.category, parentId: null });
+  // 右欄的新增表單也預設放在目前的層（沒有指定過的才補）
+  const page: PageProps = { ...p, setSel: (s) => p.setSel(s?.type === "new" && s.view === undefined && !s.parentId ? { ...s, view: k, ...newDefaults(view, M, k, s.category) } : s) };
   const openElement = (eid: string) => { p.setSel({ type: "element", id: eid }); open(`e:${eid}`); };
 
   // 復原、重做（MOD-13）：名稱列的按鈕與 Ctrl+Z／Ctrl+Y
@@ -75,33 +74,35 @@ export function ModelPage(p: PageProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const spec = k.startsWith("e:") ? null : specFor(M, k, live);
-  const title = k === "map" ? "模型地圖" : k.startsWith("e:") ? M.U.get(k.slice(2))?.name ?? "" : M.V.get(k)?.title ?? "";
-  const left = <ProductTree M={M} current={k} onView={open} onElement={openElement} />;
+  const spec = useMemo(() => {
+    if (k.startsWith("e:")) return null;
+    if (k === REST) return specRest(M, P);
+    const base = specFor(M, k, live);
+    return base && withExtras(base, M, P, k);
+  }, [M, P, k, live]);
+  const title = k === "map" ? "模型地圖" : k === REST ? "還沒歸到任何一層" : k.startsWith("e:") ? M.U.get(k.slice(2))?.name ?? "" : M.V.get(k)?.title ?? "";
+  const left = <ProductTree M={M} current={k} rest={P.rest} onView={open} onElement={openElement} />;
   return (
-    <Columns left={left} right={p.sel ? <SelectionPane {...p} /> : undefined}>
+    <Columns left={left} right={p.sel ? <SelectionPane {...page} /> : undefined}>
       <div className="model-bar">
         <Crumbs M={M} k={k} onView={open} />
         <span className="grow" />
-        {selectedId && !k.startsWith("e:") && <button className="tbtn" onClick={() => open(`e:${selectedId}`)} title="這個元素的為什麼、判定條件、欄位與被誰引用">說明頁 →</button>}
+        {selectedId && M.U.has(selectedId) && !k.startsWith("e:") && <button className="tbtn" onClick={() => open(`e:${selectedId}`)} title="這個元素的為什麼、判定條件、欄位與被誰引用">說明頁 →</button>}
         {!readOnly && <>
           <button className="tbtn" disabled={busy || !view.history?.undo} onClick={() => step("undo")} title="回到上一步（對模型的修改），Ctrl+Z">↶ 復原</button>
           <button className="tbtn" disabled={busy || !view.history?.redo} onClick={() => step("redo")} title="把剛才復原的那一步做回來，Ctrl+Y">↷ 重做</button>
         </>}
-        {spec && <ExportMenu spec={spec} name={title} />}
+        {spec && <ExportMenu spec={() => withRelations(spec, view.analysis)} name={title} />}
         <button className="tbtn" aria-pressed={source} onClick={() => p.setSpot({ source: !source })} title="SysML v2 文字原始碼">{"</>"} 原始碼</button>
       </div>
       <div className={`model-main ${source ? "with-source" : ""}`}>
-        <div className="ld-scroll">
-          {spec
-            ? <>
-                <h2 className="heading ld-title">{title}</h2>
-                <p className="body muted ld-note">{note(M, k)}</p>
-                <Legend />
-                <div className="ld-canvas"><LayerDiagram spec={spec} selectedId={selectedId} onGo={onGo} onAdd={onAdd} /></div>
-              </>
-            : <ElementPage M={M} id={k.slice(2)} onElement={openElement} onView={open} />}
-        </div>
+        {spec
+          ? <LayerEditor p={page} M={M} P={P} k={k} spec={spec} onOpen={open} onStep={step} stepping={busy}>
+              <h2 className="heading ld-title">{title}</h2>
+              <p className="body muted ld-note">{note(M, k)}</p>
+              <Legend />
+            </LayerEditor>
+          : <div className="ld-scroll"><ElementPage M={M} id={k.slice(2)} onElement={openElement} onView={open} /></div>}
       </div>
       {source && (
         <div className="source-drawer" role="region" aria-label="原始碼">
@@ -116,10 +117,10 @@ export function ModelPage(p: PageProps) {
 /** 麵包屑：從「模型地圖」開始 */
 function Crumbs({ M, k, onView }: { M: Model; k: string; onView: (k: string) => void }) {
   const el = k.startsWith("e:") ? M.U.get(k.slice(2)) : undefined;
-  const vk = el ? M.where(el.id) : k === "map" ? null : k;
+  const vk = el ? M.where(el.id) : k === "map" || k === REST ? null : k;
   const chain: { k: string; short: string }[] = [];
   for (let v = vk ? M.V.get(vk) : undefined; v; v = v.parent ? M.V.get(v.parent) : undefined) chain.unshift({ k: v.k, short: v.short });
-  const items = [{ k: "map", short: "模型地圖" }, ...chain];
+  const items = [{ k: "map", short: "模型地圖" }, ...(k === REST ? [{ k: REST, short: "還沒歸到任何一層" }] : chain)];
   return (
     <nav className="ld-crumb" aria-label="目前位置">
       {items.map((c, i) => {
@@ -132,11 +133,12 @@ function Crumbs({ M, k, onView }: { M: Model; k: string; onView: (k: string) => 
 }
 
 function note(M: Model, k: string): string {
-  if (k === "map") return "整個模型依產品架構展開：上兩列是任務定義與任務剖面，下面是系統、次系統、元件。每個框標出該層需求數、待驗證數、決策狀態與質量配額；點框打開那一層。左欄是同一棵樹，可以收合。";
+  if (k === "map") return "整個模型依產品架構展開：上兩列是任務定義與任務剖面，下面是系統、次系統、元件。每個框標出該層需求數、待驗證數、決策狀態與質量配額；點兩下框打開那一層。左欄是同一棵樹，可以收合。";
+  if (k === REST) return "依模型的關係還看不出屬於哪一層的元素與註解。連上關係（例如滿足、追溯、組成）之後，會自動歸到對應的層；也可以在這裡改名、連線或刪除。";
   if (k === "L1") return "從需求書萃取利害關係人與關注，經使用情境、需要、目標、MOE，推到任務需求（雙線框，交給第 2 層）。細線是追溯關係。點框在右欄編輯。";
   if (k === "L2") return "剖面本身就是設計：候選剖面進方案比較與風險，風險回頭修正方案（點劃線），決策放行後才展開成節點與模式。每個節點「要做到什麼」交給第 3 層寫系統需求。";
   const v = M.V.get(k)!, s = viewStats(M, k), drill = (M.U.get(v.owner ?? "")?.kids ?? []).some((c) => M.V.has(`p:${c}`));
-  return `點線框是上一層給的配額與需求。本層 ${s.reqs} 條需求（${s.pend} 條待驗證）${s.hold.length ? `，決策 ${s.hold.map((d) => d.sn || d.name).join("、")} 喊卡中` : ""}。點框在右欄編輯${drill ? "，點有「▸」的零件打開下一層" : ""}；〔表〕框跳到對應的表。`;
+  return `點線框是上一層給的配額與需求。本層 ${s.reqs} 條需求（${s.pend} 條待驗證）${s.hold.length ? `，決策 ${s.hold.map((d) => d.sn || d.name).join("、")} 喊卡中` : ""}。點框在右欄編輯${drill ? "，點兩下有「▸」的零件打開下一層" : ""}；〔表〕框跳到對應的表。`;
 }
 
 function Legend() {
@@ -150,7 +152,7 @@ function Legend() {
 }
 
 /** 名稱列的「匯出 ▾」：目前這張層級圖存成 SVG 或 PNG（MOD-12），白底黑線，和畫面同一套畫法。 */
-function ExportMenu({ spec, name }: { spec: Spec; name: string }) {
+function ExportMenu({ spec, name }: { spec: () => Spec; name: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -160,7 +162,7 @@ function ExportMenu({ spec, name }: { spec: Spec; name: string }) {
     return () => window.removeEventListener("mousedown", close);
   }, [open]);
   const file = name.replace(/[\\/:*?"<>|\s]+/g, "_") || "層級圖";
-  const run = (kind: "svg" | "png") => { setOpen(false); const s = specToSvg(spec, { xml: true }); void (kind === "svg" ? downloadSvg(s, file) : downloadPng(s, file)); };
+  const run = (kind: "svg" | "png") => { setOpen(false); const s = specToSvg(spec(), { xml: true }); void (kind === "svg" ? downloadSvg(s, file) : downloadPng(s, file)); };
   return (
     <div className="export-menu" ref={ref}>
       <button className="tbtn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} title="把這張層級圖匯出成檔案，放進審查報告">匯出 ▾</button>

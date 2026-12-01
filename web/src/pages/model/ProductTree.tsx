@@ -5,14 +5,15 @@ import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 import type { Model } from "./views.ts";
 import { viewKeyOfPart } from "./views.ts";
+import { REST } from "./place.ts";
 
-interface Props { M: Model; current: string; onView: (k: string) => void; onElement: (id: string) => void }
+interface Props { M: Model; current: string; /** 還沒歸到任何一層的元素數 */ rest: number; onView: (k: string) => void; onElement: (id: string) => void }
 
 const KEY = "jri.modelTree";
 const load = (): Record<string, boolean> => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}; } catch { return {}; } };
 const save = (o: Record<string, boolean>) => { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch { /* 只在本次有效 */ } };
 
-export function ProductTree({ M, current, onView, onElement }: Props) {
+export function ProductTree({ M, current, rest, onView, onElement }: Props) {
   const [open, setOpen] = useState<Record<string, boolean>>(load);
   const [q, setQ] = useState("");
   // 打開某層時，把它的上層都展開
@@ -68,6 +69,7 @@ export function ProductTree({ M, current, onView, onElement }: Props) {
                 </div>
               );
             })}
+            {(rest > 0 || current === REST) && <><div className="label pt-lv">其他</div>{row(link(REST, `還沒歸到任何一層（${rest}）`))}</>}
           </nav>}
     </div>
   );
