@@ -16,7 +16,9 @@ test("模型頁：名稱列、圖、原始碼、左欄的樹都不把整頁撐�
   for (const s of [".model-bar", ".model-main", ".source-drawer", ".pt"]) assert.match(decls(css, s), /contain:\s*inline-size/, s);
   assert.match(decls(css, ".model-bar"), /flex-wrap:\s*wrap/);
   assert.match(decls(css, ".model-bar"), /justify-content:\s*flex-end/, "換行後「匯出」選單往左展開才不會出畫面");
-  assert.match(decls(css, ".ld-canvas"), /overflow-x:\s*auto/, "圖在自己的區域內捲動");
+  // 圖改放在畫布裡（滾輪縮放、占滿剩下的空間），沒有左右捲動的容器了：改看畫布的容器可以縮到比內容窄，圖再大也不撐寬
+  assert.match(decls(css, ".ld-page"), /min-width:\s*0/, "畫布的容器不會被圖撐寬");
+  assert.match(decls(css, ".ld-page"), /min-height:\s*0/);
 });
 
 test("模型頁窄螢幕：右欄貼在畫面下緣", () => {
