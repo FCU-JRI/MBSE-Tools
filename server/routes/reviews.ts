@@ -1,5 +1,6 @@
 import type { Express } from "express";
 import * as reviews from "../reviews.ts";
+import * as versions from "../versions.ts";
 import { wrap, author, me, admin } from "./common.ts";
 
 /** 送審：送審、撤回、留言（核准／退回／意見）、核准者設定與目前使用者能不能核准。唯讀身分的寫入由 projectGuard 擋下。 */
@@ -10,7 +11,8 @@ export function mount(app: Express): void {
   app.get("/api/projects/:id/reviews", wrap(async (req, res) => res.json(await reviews.listReviews(base(req)))));
   app.get("/api/projects/:id/reviews/one", wrap(async (req, res) => {
     const b = branchOf(req);
-    const r = await reviews.reviewOf(base(req), b);
+    await versions.refreshBranch(base(req), b).catch(() => undefined); // 和分支清單一樣先接上 GitHub 的新提交，兩個畫面才會一致
+    const r = await reviews.withCheck(base(req), await reviews.reviewOf(base(req), b));
     const can = await reviews.approverCheck(base(req), b, me(req), author(req)).catch(() => ({ ok: false, reason: "", basis: "", subsystems: [] as string[] }));
     res.json({ review: r, canApprove: can.ok, approveNote: can.ok ? can.basis : can.reason, subsystems: can.subsystems });
   }));

@@ -15,6 +15,10 @@ import { frameworkView, withFrameworkChecks } from "./process.ts";
 import { readPm } from "./pm.ts";
 import * as sim from "./sim.ts";
 import { levelOf, type User } from "./auth.ts";
+import { checkPrerun, currentInputs, INPUT_ZH, sameInputs, sealInputs } from "./prerun-inputs.ts";
+import type { PrerunInputs } from "./prerun-inputs.ts";
+import type { PrerunCheck } from "../web/src/prerun.ts";
+import { judgedRequirements, verdictCounts } from "../web/src/verdict.ts";
 
 export const REVIEW_DIR = "reviews";
 export const APPROVERS_FILE = `${REVIEW_DIR}/approvers.json`;
@@ -31,6 +35,8 @@ export interface PreRun {
   budget: { ok: boolean; rows: number; fails: { name: string; limitKg: number; sumKg: number }[]; error?: string };
   sim: { ran: boolean; engine?: string; at?: string; outputs?: { zh: string; value: number; unit: string }[]; note: string };
   changes: { added: number; changed: number; removed: number };
+  /** 預跑當時的輸入（雜湊）；舊紀錄沒有。沒有時 inputsNote 可能寫著原因 */
+  inputs?: PrerunInputs; inputsNote?: string;
 }
 export interface Review {
   branch: string;
@@ -100,12 +106,18 @@ export async function reviewOf(id: string, branch: string): Promise<Review> {
   return mine && mine.history.length >= main.history.length ? mine : main;
 }
 
-export async function listReviews(id: string): Promise<Review[]> {
+/** 送審紀錄加上「預跑結果還算不算數」。只在回傳時加上，不寫進紀錄檔。 */
+export type CheckedReview = Review & { prerunCheck: PrerunCheck | null };
+export const withCheck = async (id: string, r: Review): Promise<CheckedReview> => ({ ...r,
+  // 已合併的紀錄會一直累積：合併後「分支是否已合併」這項輸入一定變了，不必逐筆重算
+  prerunCheck: r.prerun && r.status === "merged" ? { state: "expired", reasons: [INPUT_ZH.merged] } : await checkPrerun(id, r.branch, r.prerun) });
+
+export async function listReviews(id: string): Promise<CheckedReview[]> {
   const names = new Set<string>();
   for (const n of await fs.readdir(path.join(dirOf(id), REVIEW_DIR)).catch(() => [] as string[])) if (n.endsWith(".json") && n !== "approvers.json") names.add(n.slice(0, -5).replaceAll("~", "/"));
   for (const n of (await git(dirOf(id), "for-each-ref", "--format=%(refname:short)", "refs/heads").catch(() => "")).split("\n")) if (n && n !== "main") names.add(n);
-  const out: Review[] = [];
-  for (const b of names) { const r = await reviewOf(id, b); if (r.history.length) out.push(r); }
+  const out: CheckedReview[] = [];
+  for (const b of names) { const r = await reviewOf(id, b); if (r.history.length) out.push(await withCheck(id, r)); }
   return out;
 }
 
@@ -145,10 +157,14 @@ export async function prerun(ref: string, changes: Change[], who: string): Promi
     },
   }));
   if (typeof rows === "string") out.verdicts.error = rows;
-  else out.verdicts = {
-    ok: true, total: rows.length, holds: rows.filter((r) => r.status === "holds").length, fails: rows.filter((r) => r.status === "fails").length, undecided: rows.filter((r) => r.status === "undecided").length,
-    failing: rows.filter((r) => r.status === "fails").slice(0, 30).map((r) => ({ requirement: r.requirement, name: r.name, note: r.note })),
-  };
+  else {
+    // 和首頁、FRR 同一份判定：沒有 constraint、沒有滿足者的也算；判定總覽只用來補說明
+    const all = judgedRequirements(a.elements, a.satisfaction), noteOf = new Map(rows.map((r) => [r.qualifiedName, r.note]));
+    out.verdicts = {
+      ok: true, total: all.length, ...verdictCounts(a.elements, a.satisfaction),
+      failing: all.filter((x) => x.verdict === "fails").slice(0, 30).map(({ el }) => ({ requirement: el.shortName ?? el.name, name: el.name, note: noteOf.get(el.qualifiedName) ?? "" })),
+    };
+  }
 
   // 衝突
   const cf = await guard(() => detectConflicts(ref));
@@ -203,12 +219,18 @@ async function onBranch<T>(id: string, branch: string, who: string, message: str
 }
 
 export async function submit(id: string, branch: string, u: User, who: string, note: string): Promise<Review> {
+  const ref = refOf(id, branch);
+  const before = await currentInputs(ref).catch(() => null); // 在讀任何東西之前記下
   const diff = await branchDiff(id, branch);
   if (diff.changes.length === 0) throw new UserError("這個分支相對 main 沒有改動，不需要送審。");
   const cur = await reviewOf(id, branch);
   if (cur.status === "submitted") throw new UserError("這個分支已經送審中。要補充請先撤回送審再重新送審。");
   // 預跑可能要幾分鐘（有模擬環境時），不佔著分支的鎖；結果寫入前再取鎖
-  const pre = await prerun(refOf(id, branch), diff.changes, who);
+  const pre = await prerun(ref, diff.changes, who);
+  // 預跑時沒有鎖住分支：途中改過的話，結果可能混了新舊內容，不能當成有效
+  const after = await currentInputs(ref).catch(() => null);
+  if (before && after && sameInputs(before, after)) pre.inputs = sealInputs(pre, before);
+  else pre.inputsNote = before && after ? "預跑途中有修改，結果可能混了新舊內容" : "預跑時讀不到分支的內容";
   const now = new Date().toISOString();
   return onBranch(id, branch, who, `送審 ${branch}`, async (ref) => {
     const r = await readReview(ref, branch);

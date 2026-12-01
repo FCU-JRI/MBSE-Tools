@@ -31,7 +31,7 @@ export function Decisions({ view, selectedId, onSelect }: Props) {
     { key: "hold", title: "喊卡原因", text: (d) => d.attrs.holdReason ?? "" },
   ];
   return (
-    <DataTable name="決策" title="決策" book={{ id: view.project.id, ok: a.ok }} rows={rows} cols={cols} rowId={(d) => d.id} selectedId={selectedId} onSelect={(d) => onSelect(d.id)}
+    <DataTable fit name="決策" title="決策" book={{ id: view.project.id, ok: a.ok }} rows={rows} cols={cols} rowId={(d) => d.id} selectedId={selectedId} onSelect={(d) => onSelect(d.id)}
       hint="每個設計決策一列。喊卡只是警告：下一層可以寫，但會顯示警告，不擋迴圈與卡點。放行／喊卡與原因在右欄改。"
       chips={[{ id: "hold", label: "喊卡中", test: hold }, { id: "ok", label: "已放行", test: (d) => !hold(d) }]}
       empty="還沒有設計決策。" />
@@ -84,7 +84,7 @@ export function TpmTrack({ view, selectedId, onSelect }: Props) {
     { key: "ok", title: "判定", text: (e) => (ok(e) == null ? "" : ok(e) ? "符合" : "不符合"), render: (e) => (ok(e) == null ? <span className="faint">—</span> : ok(e) ? <span className="tag done">符合</span> : <span className="tag danger">不符合</span>) },
   ];
   return (
-    <DataTable name="TPM 追蹤" title="TPM 追蹤" book={{ id: view.project.id, ok: a.ok }} rows={rows} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.owner ?? e.id)}
+    <DataTable fit name="TPM 追蹤" title="TPM 追蹤" book={{ id: view.project.id, ok: a.ok }} rows={rows} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.owner ?? e.id)}
       hint="每個 #tpm 屬性一列，欄是專案啟用的審查節點；餘裕＝門檻與最新值的差（≤ 的門檻為門檻 − 目前，≥ 為目前 − 門檻）。各節點的值在模型頁右欄填。專案沒啟用的節點不顯示，值仍保留在模型裡。"
       chips={[{ id: "bad", label: "不符合", test: (e) => ok(e) === false }, { id: "none", label: "還沒有值", test: (e) => info(e).last == null }]}
       empty="還沒有 TPM：在零件的屬性前加上 #tpm。" />
@@ -109,7 +109,7 @@ export function Variants({ view, selectedId, onSelect }: Props) {
     { key: "layer", title: "層級", text: (r) => LAYER_ZH[r.alt.attrs.layer ?? ""] ?? "" },
   ];
   return (
-    <DataTable name="候選方案" title="候選方案（含被否決的）" book={{ id: view.project.id, ok: a.ok }} rows={rows} cols={cols} rowId={(r) => r.v.id} selectedId={selectedId} onSelect={(r) => onSelect(r.v.id)}
+    <DataTable fit name="候選方案" title="候選方案（含被否決的）" book={{ id: view.project.id, ok: a.ok }} rows={rows} cols={cols} rowId={(r) => r.v.id} selectedId={selectedId} onSelect={(r) => onSelect(r.v.id)}
       hint="每個設計方案底下的候選（variant）都列出，包括被否決的。選定看有沒有設計決策以 #trace 連到候選；否決原因在模型頁右欄寫。"
       chips={[{ id: "rej", label: "否決", test: (r) => r.state === "否決" }, { id: "nowhy", label: "否決但沒寫原因", test: (r) => r.state === "否決" && !r.v.attrs.rejectWhy }]}
       empty="還沒有設計方案。" />
@@ -133,7 +133,7 @@ export function ElementsAll({ view, meta, selectedId, onSelect }: Props) {
     { key: "refs", title: "被引用數", text: (e) => String(refs.get(e.id) ?? 0).padStart(3, "0"), render: (e) => <>{refs.get(e.id) ?? 0}</>, cls: "id" },
   ];
   return (
-    <DataTable name="模型元素總表" title="模型元素總表" book={{ id: view.project.id, ok: a.ok }} rows={rows} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)}
+    <DataTable fit name="模型元素總表" title="模型元素總表" book={{ id: view.project.id, ok: a.ok }} rows={rows} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)}
       hint="所有有類別的模型元素：為什麼這樣定、用什麼條件判定，以及被多少關係引用。缺說明只是提醒，不擋卡點。"
       chips={[{ id: "miss", label: "缺說明", test: missing }, { id: "orphan", label: "沒被引用", test: (e) => !refs.get(e.id) }]}
       filters={[{ id: "cat", label: "類別", options: [...new Set(rows.map((e) => e.category ?? ""))].map((c) => [c, cats.get(c) ?? c] as [string, string]), test: (e, v) => e.category === v }]}

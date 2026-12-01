@@ -8,6 +8,9 @@ import { RiskGrid } from "./Dashboard.tsx";
 import { DataTable } from "./pages/tables/DataTable.tsx";
 import type { Col } from "./pages/tables/DataTable.tsx";
 import { LAYERS, layerOf } from "./pages/tables/layers.ts";
+import { VERDICT_TEXT, verdictLookup } from "./verdict.ts";
+import { VerdictTag } from "./VerdictTag.tsx";
+import { fwOf } from "./Process.tsx";
 
 const bookOf = (v: View) => ({ id: v.project.id, ok: v.analysis.ok });
 
@@ -29,14 +32,13 @@ function SourceCell({ e, docs }: { e: Element; docs: Doc[] }) {
 export function ReqMatrix({ view, meta, selectedId, onSelect }: Props) {
   const a = view.analysis;
   const byId = new Map(a.elements.map((e) => [e.id, e]));
-  const sat = new Map(a.satisfaction.map((s) => [s.requirement, s.status]));
+  const verdict = verdictLookup(a.satisfaction);
   const outs = (e: Element, ...k: string[]) => a.relations.filter((r) => r.from === e.id && k.includes(r.kind)).map((r) => byId.get(r.to)).filter((x): x is Element => !!x);
   const ins = (e: Element, ...k: string[]) => a.relations.filter((r) => r.to === e.id && k.includes(r.kind)).map((r) => byId.get(r.from)).filter((x): x is Element => !!x);
   const all = listOf(a.elements, ...REQ);
   const noUp = (e: Element) => outs(e, "derive", "refine", "trace").length === 0 && !e.attrs.sourceDoc;
   const noSat = (e: Element) => ins(e, "satisfy").length === 0;
   const noVer = (e: Element) => ins(e, "verify").length === 0;
-  const verdict = (e: Element) => sat.get(e.qualifiedName);
   const miss = <span className="tag danger">MISS</span>;
   const list = (xs: Element[]) => (xs.length ? xs.map((x) => <div key={x.id}>{label(x)}</div>) : miss);
   const names = (xs: Element[]) => (xs.length ? xs.map(label).join("、") : "MISS");
@@ -49,14 +51,14 @@ export function ReqMatrix({ view, meta, selectedId, onSelect }: Props) {
     { key: "up", title: "上層", text: (e) => (noUp(e) ? "MISS" : outs(e, "derive", "refine", "trace").map(label).join("、") || "見出處"), render: (e) => (outs(e, "derive", "refine", "trace").length ? outs(e, "derive", "refine", "trace").map((x) => <div key={x.id}>{label(x)}</div>) : e.attrs.sourceDoc ? <span className="faint">見出處</span> : miss) },
     { key: "sat", title: "滿足者", text: (e) => names(ins(e, "satisfy")), render: (e) => list(ins(e, "satisfy")) },
     { key: "ver", title: "驗證", text: (e) => (noVer(e) ? "MISS" : ins(e, "verify").map((x) => `${label(x)}${x.attrs.kind ? `　${methodZh(x.attrs.kind)}` : ""}`).join("、")), render: (e) => (ins(e, "verify").length ? ins(e, "verify").map((x) => <div key={x.id}>{label(x)}{x.attrs.kind && <span className="faint">　{methodZh(x.attrs.kind)}</span>}</div>) : miss) },
-    { key: "verdict", title: "判定", text: (e) => (verdict(e) === "holds" ? "PASS" : verdict(e) === "fails" ? "FAIL" : ""), render: (e) => (verdict(e) === "holds" ? <span className="tag done">PASS</span> : verdict(e) === "fails" ? <span className="tag danger">FAIL</span> : <span className="faint">—</span>) },
+    { key: "verdict", title: "判定", text: (e) => VERDICT_TEXT[verdict(e)], render: (e) => <VerdictTag v={verdict(e)} /> },
   ];
   return (
     <DataTable name="需求矩陣" title="需求矩陣" book={bookOf(view)} rows={all} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)}
       hint="每條需求要有出處或上層、滿足者與驗證。標 MISS 的是還沒補上的；點一列，右側顯示屬性。"
       chips={[
         { id: "noVer", label: "缺驗證", test: noVer }, { id: "noSat", label: "缺滿足者", test: noSat }, { id: "noUp", label: "缺上層", test: noUp },
-        { id: "fail", label: "FAIL", test: (e) => verdict(e) === "fails" }, { id: "pass", label: "PASS", test: (e) => verdict(e) === "holds" },
+        { id: "fail", label: "FAIL", test: (e) => verdict(e) === "fails" }, { id: "open", label: "未判定", test: (e) => verdict(e) === "undecided" }, { id: "pass", label: "PASS", test: (e) => verdict(e) === "holds" },
       ]}
       filters={[{ id: "level", label: "層級", options: REQ.map((c) => [c, meta.categories.find((x) => x.id === c)?.zh ?? c]), test: (e, v) => e.category === v }]}
       empty="還沒有需求。到「模型」頁新增。" />
@@ -72,6 +74,10 @@ export function Fmea({ view, selectedId, onSelect }: Props) {
   const after = (e: Element) => n(e, "residualSeverity") * n(e, "residualLikelihood");
   const layerById = new Map(risks.map((e) => [e.id, layerOf(e, view.analysis)]));
   const layerZh = (e: Element) => LAYERS.find(([id]) => id === layerById.get(e.id)?.layer)?.[1] ?? "未分層";
+  // 每條風險由哪些設計迴圈算到（伺服器的 riskLoops，和迴圈檢查同一份結果）
+  const loops = fwOf(view)?.riskLoops;
+  const uncounted = (e: Element) => loops?.[e.id]?.length === 0;
+  const loopsZh = (e: Element) => (loops?.[e.id] ?? []).map((x) => x.name).join("、");
   const sorted = [...risks].sort((x, y) => score(y) - score(x));
   const pre = useCallback((e: Element) => !pick || pick.includes(e.id), [pick]);
   const tag = (v: number) => (v >= 15 ? <span className="tag danger">{v}</span> : v >= 8 ? <span className="tag warn">{v}</span> : v > 0 ? <span className="tag">{v}</span> : <span className="faint">—</span>);
@@ -82,6 +88,8 @@ export function Fmea({ view, selectedId, onSelect }: Props) {
   const cols: Col<Element>[] = [
     { key: "id", title: "編號", text: (e) => e.shortName ?? "", cls: "id" },
     { key: "layer", title: "層級", text: layerZh, render: (e) => <span title={layerById.get(e.id)?.how ? `由${layerById.get(e.id)?.how}推出` : "沒有標記也沒連到元素"}>{layerZh(e)}</span> },
+    { key: "loops", title: "算到的迴圈", text: (e) => (!loops?.[e.id] ? "" : uncounted(e) ? "沒有迴圈算到" : loopsZh(e)),
+      render: (e) => (!loops?.[e.id] ? <span className="faint">—</span> : uncounted(e) ? <span className="tag warn" title="沒有任何設計迴圈的本層 FMEA 會算到這條風險。只是提醒，不擋進度；請檢查它連到的元素和層級標記。">沒有迴圈算到</span> : <>{loopsZh(e)}</>) },
     { key: "mode", title: "失效模式", text: (e) => e.attrs.failureMode || e.name },
     { key: "effect", title: "影響", text: (e) => e.attrs.effect ?? "" },
     { key: "cause", title: "原因", text: (e) => e.attrs.cause ?? "" },
@@ -116,12 +124,12 @@ export function Fmea({ view, selectedId, onSelect }: Props) {
     </div>
   );
   return (
-    <DataTable name="FMEA" title="FMEA 風險矩陣" book={bookOf(view)} rows={sorted} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)} above={grid} preFilter={pre}
+    <DataTable fit name="FMEA" title="FMEA 風險矩陣" book={bookOf(view)} rows={sorted} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)} above={grid} preFilter={pre}
       hint="全專案一張，用「篩選」的層級看任務、系統、次系統、元件各自的風險。層級優先取風險上的 @LayerTag；沒有就由風險連到的元素推出（連到多個時取最低層），都沒有歸「未分層」。"
       filters={[{ id: "layer", label: "層級", options: [...LAYERS.map(([id, zh]): [string, string] => [id, `${zh}（${risks.filter((e) => layerById.get(e.id)?.layer === id).length}）`]), ["none", `未分層（${risks.filter((e) => !layerById.get(e.id)?.layer).length}）`]], test: (e, v) => (layerById.get(e.id)?.layer || "none") === v }]}
       chips={[
         { id: "high", label: "高（15 以上）", test: (e) => score(e) >= 15 }, { id: "mid", label: "中（8–14）", test: (e) => score(e) >= 8 && score(e) < 15 },
-        { id: "noMit", label: "缺緩解", test: (e) => !e.attrs.mitigation }, { id: "open", label: "未結", test: (e) => (e.attrs.status || "開啟") !== "已結" },
+        { id: "noLoop", label: "沒有迴圈算到", test: uncounted }, { id: "noMit", label: "缺緩解", test: (e) => !e.attrs.mitigation }, { id: "open", label: "未結", test: (e) => (e.attrs.status || "開啟") !== "已結" },
       ]}
       empty="還沒有風險。到模型頁左欄「風險與安全」新增。" />
   );
