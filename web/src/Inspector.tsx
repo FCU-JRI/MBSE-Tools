@@ -6,6 +6,7 @@ import type { Category, Element, Meta, MetaSpec, View } from "./api.ts";
 import { label, listOf, stereotype } from "./model.ts";
 import type { GEdge } from "./model.ts";
 import { REL_KIND, relationChoices } from "./relations.ts";
+import { interfaceTargets, removalNote } from "./removal.ts";
 import { verdictLookup } from "./verdict.ts";
 import { VerdictTag } from "./VerdictTag.tsx";
 
@@ -216,6 +217,9 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
   const save = (ev: FormEvent) => { ev.preventDefault(); call(() => api(`/projects/${pid}/elements`, "PATCH", { id: el.id, name, shortName: sn, doc, attrs, source: src }), "已寫入。"); };
   const remove = async () => { if (await call(() => api(`/projects/${pid}/${el.kind === "InterfaceUsage" ? "interfaces" : "elements"}/delete`, "POST", { id: el.id }))) setSel({ type: "new", category: el.category ?? "SystemRequirement", parentId: null }); };
 
+  // 刪除前的提醒：數量和伺服器實際刪除共用 removal.ts；介面從這裡刪時，兩端的連接埠也會一起刪
+  const removal = useMemo(() => (confirmDelete ? removalNote([el], view.analysis.elements, view.analysis.relations, el.kind === "InterfaceUsage" ? interfaceTargets(el.shortName, el.file, view.analysis.elements) : undefined) : null), [confirmDelete, el, view.analysis]);
+
   // 全部關係種類都列（MOD-20）：先後順序、連接、狀態轉換也在這裡改，不必回圖上選線
   const rels = view.analysis.relations;
   const out = rels.filter((r) => r.from === el.id).map((r) => ({ r, zh: relLabel(meta, r.kind, true), other: byId.get(r.to) }));
@@ -257,6 +261,7 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
             ? <><button type="button" className="tbtn primary" onClick={remove}>確定刪除</button><button type="button" className="tbtn" onClick={() => setConfirmDelete(false)}>取消</button></>
             : <button type="button" className="tbtn" onClick={() => setConfirmDelete(true)}>刪除</button>}
         </div>
+        {confirmDelete && removal && <p className="caption removal-text" role="status"><span className="tag warn">提醒</span> {removal}</p>}
         {confirmDelete && <p className="caption" style={{ marginTop: 8 }}>會連同指向它的關係一起刪除。可從版本紀錄找回。</p>}
       </form>
 

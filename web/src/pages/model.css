@@ -71,6 +71,13 @@
   .diagram > .toolbox > .tool-scroll { flex: 0 1 auto; min-height: 64px; overflow: hidden auto; scrollbar-width: thin; }
 }
 
+/* 刪除前的提醒：放在畫布左下角，緊鄰工具列的確認按鈕；工具列收合時也看得到。窄畫面工具列在畫布上方，提醒就放在畫布最上面 */
+.canvas-hint.removal-note { top: auto; bottom: var(--space-2); z-index: 7; max-width: calc(100% - 2 * var(--space-3)); padding: var(--space-1) var(--space-2); border: var(--stroke-hair) solid var(--line-strong); align-items: flex-start; pointer-events: none; }
+.canvas-hint.removal-note .tag { flex: none; }
+.removal-text { display: block; }
+.canvas .ctx-menu { max-height: calc(100% - 8px); overflow-y: auto; }
+.canvas .ctx-menu .removal-text { max-width: 15rem; white-space: normal; }
+
 /* 畫布上的層級圖：框用自己的畫法，線和操作沿用 style.css */
 .ld .n.is-sel { stroke-width: 2; }
 .node-go { position: absolute; right: 6px; bottom: -20px; z-index: 4; height: 22px; padding: 0 6px; border: var(--stroke-hair) solid var(--ink); border-radius: 0; background: var(--bg); color: var(--ink); font: 500 10.5px/1 var(--font-sans); white-space: nowrap; cursor: pointer; pointer-events: all; }
@@ -98,7 +105,8 @@
   .model-bar .ld-crumb { flex: 1 0 100%; flex-wrap: wrap; }
   .tool-scroll { display: contents; }
   .tool-scroll > .tool-group:first-child { border-top: 0; border-left: var(--stroke-hair) solid var(--line); }
-  .tool-ask { scroll-margin-bottom: 42vh; } /* 讓開貼在下緣的右欄（最高 40vh） */
+  .tool-ask { scroll-margin-bottom: calc(42vh + 6.5rem); } /* 讓開貼在下緣的右欄（最高 40vh）和畫布最上面的提醒 */
+  .canvas-hint.removal-note { top: var(--space-2); bottom: auto; }
   .canvas .ctx-menu, .canvas .canvas-panel { z-index: 11; } /* 右欄貼在下緣時，選單和面板要在它上面 */
   .ld-crumb > span { max-width: 100%; }
   .work:has(> .center > .model-bar) > .side.right { position: sticky; bottom: 0; z-index: 10; background: var(--bg); border-top: var(--stroke-hair) solid var(--line-strong); }

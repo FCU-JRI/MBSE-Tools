@@ -10,6 +10,7 @@ import type { DiagramDef, GEdge, GNode, Graph, LinkTool, Spot } from "./model.ts
 import { annotationSvg, bandBoxes, bandSvg, FRAME_HEAD, frameSvg, iconSvg, nodeSvg, SCREEN } from "./shapes.ts";
 import { downloadPng, downloadSvg, toSvg } from "./exportSvg.ts";
 import { PeerMarks, usePeerColor } from "./presence.tsx";
+import { removalNote } from "./removal.ts";
 
 /** g：模型元素的節點；a：草稿標註（便箋、外框、文字，不進模型）。 */
 type NData = { g?: GNode; a?: Annotation; onGo?: (to: unknown) => void; editable?: boolean; onResize?: (id: string, box: { x: number; y: number; w: number; h: number }) => void };
@@ -513,6 +514,13 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
     setPanel(null);
     setMenu({ x: Math.max(4, Math.min(e.clientX - r.left, r.width - 200)), y: Math.max(4, Math.min(e.clientY - r.top, r.height - 220)), on });
   };
+  /** 選單內容變多（例如加上刪除的提醒）時，移回畫布和視窗看得到的範圍 */
+  const keepInside = (el: HTMLDivElement | null) => {
+    const r = canvasRef.current?.getBoundingClientRect();
+    if (!el || !r || !menu) return;
+    el.style.left = `${Math.max(4, Math.min(menu.x, r.width - el.offsetWidth - 4))}px`;
+    el.style.top = `${Math.max(4 - Math.min(0, r.top), Math.min(menu.y, Math.min(r.height, window.innerHeight - r.top) - el.offsetHeight - 4))}px`;
+  };
   const selectAll = () => {
     // 只改節點的選取狀態；多選的狀態由 onSelectionChange 統一接手
     setNodes((ns) => ns.map((n) => (n.selectable === false || n.selected ? n : { ...n, selected: true })));
@@ -635,6 +643,15 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
   const multiDel = multiNodes.filter((n) => !n.el!.shared && !(n.shape === "package" && catPkgs.has(n.el!.name)));
   const delCount = multiDel.length + multiNotes.length;
   const canDelete = !readOnly && (multi.length ? delCount > 0 : !!(note || (selEdge && selEdge.remove && selEdge.kind !== "verify") || (selectedEl && !selectedEl.shared)));
+  // 確認刪除時的提醒：和 doDelete 同樣的順序決定要刪什麼，數量和伺服器刪除共用 removal.ts。只提醒，不擋
+  const asking = confirm === "selection" || !!menu?.ask;
+  const removal = useMemo(() => {
+    if (!asking) return null;
+    const edgeEl = selEdge?.remove?.type === "element" ? byId.get(selEdge.remove.id) : undefined;
+    const targets = multi.length ? multiDel.map((n) => n.el!) : note ? [] : selEdge?.remove ? (edgeEl ? [edgeEl] : []) : selectedEl ? [selectedEl] : [];
+    return removalNote(targets, view.analysis.elements, view.analysis.relations);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asking, multi, note, selEdge, selectedEl, view.analysis]);
   const doDelete = async () => {
     setConfirm(null);
     if (multi.length) {
@@ -784,6 +801,7 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
         </div>
       </div>
       <div ref={canvasRef} className={`canvas ${activeLink ? "linking" : ""}`} tabIndex={0} onKeyDown={onKey}>
+        {confirm === "selection" && removal && !readOnly && <div className="canvas-hint removal-note" role="status"><span className="tag warn">提醒</span><span className="caption">{removal}</span></div>}
         {activeLink && <div className="canvas-hint"><span className="tag done">{activeLink.zh}</span><span className="caption">{activeLink.hint}。按 Esc 結束。</span></div>}
         {note && !readOnly && !activeLink && panel === null && (
           <div className="canvas-hint">
@@ -923,9 +941,10 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
           const delText = multi.length ? `刪除 ${delCount} 個` : selEdge ? "刪除連線" : note ? "刪除標註" : "刪除";
           const commentable = !multi.length && !!selectedEl && onThisDiagram && selectedEl.kind !== "Comment" && selectedEl.kind !== "Package";
           return (
-            <div className="ctx-menu" role="menu" style={{ left: menu.x, top: menu.y }} onContextMenu={(e) => e.preventDefault()}>
+            <div className="ctx-menu" role="menu" ref={keepInside} style={{ left: menu.x, top: menu.y }} onContextMenu={(e) => e.preventDefault()}>
               {menu.ask ? <>
                 <span className="caption">{multi.length ? `確定刪除選取的 ${delCount} 個？` : "確定刪除？"}</span>
+                {removal && <span className="caption removal-text">{removal}</span>}
                 <Item danger text="確定刪除" onClick={run(doDelete)} />
                 <Item text="取消" onClick={close} />
               </> : menu.on === "pane" ? <>

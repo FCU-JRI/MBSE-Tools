@@ -3,6 +3,7 @@ import type { Element } from "../extract.ts";
 import * as store from "../projects.ts";
 import { deleteElementText, insertInside, interfaceText, nextShortName, quote, setInterfaceStatusText } from "../edits.ts";
 import type { InterfaceParam } from "../edits.ts";
+import { interfaceTargets } from "../../web/src/removal.ts";
 import { wrap, author, pid, view, editable } from "./common.ts";
 import type { An } from "./common.ts";
 
@@ -97,7 +98,7 @@ export function mount(app: Express): void {
     editable(el);
     const file = el.file, sn = el.shortName;
     let content = await store.readFile(id, file);
-    const targets = () => [a.elements.find((e) => e.kind === "InterfaceUsage" && e.shortName === sn), ...a.elements.filter((e) => e.kind === "PortUsage" && e.file === file && (e.shortName === `${sn}-A` || e.shortName === `${sn}-B`))].filter((x): x is Element => !!x);
+    const targets = () => interfaceTargets(sn, file, a.elements); // 網頁的刪除提醒也用這一份
     for (let i = 0; i < 3; i++) {
       const t = targets()[0];
       if (!t) break;
