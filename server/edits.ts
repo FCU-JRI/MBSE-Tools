@@ -184,23 +184,52 @@ export function removeLocs(content: string, locs: Loc[]): string {
 }
 
 export function deleteElementText(content: string, el: Element, elements: Element[], relations: Relation[]): string {
-  if (!el.loc) throw new UserError("找不到元素在檔案中的位置。");
-  const inside = (x: Element, outer: Element) => !!(x.loc && outer.loc && within(x.loc, outer.loc));
-  const users = elements.filter((x) => x.id !== el.id && x.file === el.file && x.typeIds.includes(el.id) && !inside(x, el));
+  return deleteElementsText(content, [el], elements, relations);
+}
+
+/** 一次刪除多個元素（同一個檔案）：連同以它們為型別的實例、指到它們的關係，以及只說明它們的註解。 */
+export function deleteElementsText(content: string, targets: Element[], elements: Element[], relations: Relation[]): string {
+  const file = targets[0]?.file;
+  if (targets.some((t) => !t.loc)) throw new UserError("找不到元素在檔案中的位置。");
+  if (targets.some((t) => t.file !== file)) throw new UserError("要刪除的項目在不同檔案，請分次處理。");
+  const inside = (x: Element, outer: Element) => !!(x.loc && outer.loc && x.file === outer.file && within(x.loc, outer.loc));
+  const gone = (x: Element) => targets.some((t) => t.id === x.id || inside(x, t));
   // 以它為型別的實例（例如 part rocket : 火箭）在樹與圖上看不到，使用者無從先刪，所以一併刪除。
   // 但寫在別的元素裡面的引用（例如需求的 subject）不能默默拿掉，要請使用者先處理那個元素。
+  const users = elements.filter((x) => x.file === file && !gone(x) && targets.some((t) => x.typeIds.includes(t.id)));
   const instances = users.filter((x) => x.kind !== "ReferenceUsage" && x.loc);
   const blocking = users.filter((x) => !instances.includes(x) && !instances.some((i) => inside(x, i)));
   if (blocking.length) {
     const where = blocking.slice(0, 3).map((u) => { const o = elements.find((e) => e.id === u.owner); return o ? `${o.shortName ?? ""} ${o.name}`.trim() : u.name; });
     throw new UserError(`還有 ${blocking.length} 處引用它（在 ${where.join("、")} 裡），請先刪除或修改那些項目。`);
   }
-  const removed = [el, ...instances];
+  const removed = [...targets, ...instances];
   const ids = new Set(removed.map((x) => x.id));
   for (const x of elements) if (removed.some((r) => r.id !== x.id && inside(x, r))) ids.add(x.id);
   // 被刪的是衍生連結的母需求時，整條連結都要拿掉（連結上可能還掛著其他子需求）
   const rel = relations.filter((r) => (ids.has(r.from) || ids.has(r.to)) && r.loc).map((r) => ((ids.has(r.to) ? r.outer : null) ?? r.loc) as Loc);
-  return removeLocs(content, [...removed.map((x) => x.loc as Loc), ...rel]);
+  // 註解：說明的對象都被刪了就一起刪；還有別的對象就只拿掉被刪的那幾個，才不會留下指向不存在元素的註解
+  const notes = elements.filter((x) => x.kind === "Comment" && x.file === file && !ids.has(x.id) && x.loc && x.about.some((t) => ids.has(t)));
+  const orphan = notes.filter((x) => x.about.every((t) => ids.has(t)));
+  const partial = notes.filter((x) => !orphan.includes(x)).map((x) => ({ loc: x.loc as Loc, text: dropAbout(content, x, x.about.map((t) => !ids.has(t))) }));
+  const drop = [...removed, ...orphan].map((x) => x.loc as Loc).concat(rel);
+  // 由後往前套用：整段移除和註解的改寫放在一起排，位置才不會互相影響
+  const uniq = drop.filter((l, i) => !drop.some((o, j) => j !== i && within(l, o) && !(within(o, l) && j > i)));
+  const edits = [...uniq.map((loc) => ({ loc, text: "" })), ...partial.filter((p) => !uniq.some((o) => within(p.loc, o)))];
+  edits.sort((x, y) => y.loc.line - x.loc.line || y.loc.col - x.loc.col);
+  return edits.reduce((c, e) => replaceLoc(c, e.loc, e.text), content);
+}
+
+/** 註解的 about 只留下 keep 標成 true 的對象（順序和 about 相同）。 */
+function dropAbout(content: string, el: Element, keep: boolean[]): string {
+  const loc = el.loc as Loc, lines = content.split("\n");
+  const first = lines[loc.line - 1] ?? "", last = lines[loc.endLine - 1] ?? "";
+  const a = charIndex(first, loc.col), b = charIndex(last, loc.endCol);
+  const src = loc.line === loc.endLine ? first.slice(a, b) : [first.slice(a), ...lines.slice(loc.line, loc.endLine - 1), last.slice(0, b)].join("\n");
+  const m = /^([\s\S]*?\babout\s+)([\s\S]*?)(\s*\/\*[\s\S]*)$/.exec(src);
+  const names = m?.[2].match(/(?:'(?:[^'\\]|\\.)*'|[^',])+/g)?.map((s) => s.trim()).filter(Boolean) ?? [];
+  if (!m || names.length !== keep.length) throw new UserError(`註解「${el.name}」同時說明其他元素，寫法無法自動修改，請先到模型頁的「原始碼」處理。`);
+  return m[1] + names.filter((_, i) => keep[i]).join(", ") + m[3];
 }
 
 export function setDocText(content: string, el: Element, doc: string): string {

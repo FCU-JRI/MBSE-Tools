@@ -11,6 +11,8 @@ import { readCondition, setConditionText, attrForm, moveBlockText, setCategoryTe
 import { commentText, deletePackageText, insertBody, moveIntoPackage, moveOutOfPackage, packageText, setCommentText, deleteElementText, insertInside, insertInto, quote, relationSnippet, removeLocs, renameText, setAttrText, setDocText, setShortNameText, setSourceText, setCadText, setLayerText, setMetaText, snippetFor } from "../edits.ts";
 import { wrap, author, pid, view, editable, rootFile, inFile, isUserPackage } from "./common.ts";
 import type { An } from "./common.ts";
+import { planDelete, previewOf } from "../deletion.ts";
+import { allocateTargets, composeLoops, relationError } from "../../web/src/relations.ts";
 import type { NewRelation } from "../edits.ts";
 
 const RELATION_ZH: Record<string, string> = { compose: "組成", connect: "連接", succession: "之後是", transition: "轉換到" };
@@ -18,14 +20,10 @@ const relZh = (kind: string) => RELATION_LABELS[kind]?.zh ?? RELATION_ZH[kind] ?
 
 /** 新增關係要寫進哪個檔案、怎麼寫。新增與「改關係」共用，檢查規則只有一份。 */
 function planRelation(before: An, kind: string, from: Element | undefined, to: Element | undefined): { file: string; kind: string; from: Element; to: Element; apply: (content: string) => string } {
-  if (!from || !to) throw new store.UserError("找不到要連結的元素。");
-  if (from.id === to.id) throw new store.UserError("不能把元素連到自己。");
-  if (before.relations.some((r) => r.kind === kind && r.from === from.id && r.to === to.id)) throw new store.UserError("這條關係已經存在。");
+  // 能不能建立的規則和網頁共用（web/src/relations.ts）
+  const bad = relationError(before, kind, from, to);
+  if (bad || !from || !to) throw new store.UserError(bad ?? "找不到要連結的元素。");
   const kind0 = kind;
-  // 標準庫的需求衍生連結兩端都必須是需求（F-36）
-  if (kind0 === "derive" && !(/RequirementUsage$/.test(from.kind) && /RequirementUsage$/.test(to.kind))) throw new store.UserError("衍生只能連接需求類的項目（需要、目標、目的、量度、各層需求）。其他項目之間請用「追溯」。");
-  if (kind0 === "basis" && !/RequirementUsage$/.test(from.kind)) throw new store.UserError("設計依據的起點必須是需求。");
-  if (kind0 === "fix" && from.category !== "Risk") throw new store.UserError("「修正了」的起點必須是風險。");
   const owner0 = before.elements.find((x) => x.id === from.owner);
   // 寫進某個元素主體的關係用該元素的檔案，其餘寫在根套件
   // 追溯到利害關係人：需求用內建的 stakeholder、使用案例用 actor，寫在起點的主體裡（F-37）
@@ -49,12 +47,8 @@ function planRelation(before: An, kind: string, from: Element | undefined, to: E
       chain.forEach((c, i) => { out += (i > 0 && /Usage$/.test(chain[i - 1].kind) ? "." : "::") + quote(c.name); });
       return out.replace(/^::/, "");
     };
-    let target = to;
-    if (/Definition$/.test(to.kind)) {
-      const usage = before.elements.find((e) => e.kind === "PartUsage" && e.typeIds.includes(to.id));
-      if (!usage) throw new store.UserError(`「${to.name}」還沒有放進系統的結構，無法分配。請先到結構分解圖把它加為某個系統的零件。`);
-      target = usage;
-    }
+    // 選到定義時改用以它為型別的零件（只有一個時；有多個時 relationError 會請使用者選）
+    const target = allocateTargets(before, to)[0] as Element;
     // 零件若定義在某個系統定義裡，從外面無法直接引用，所以把分配寫進那個定義的主體
     const host = byId.get(target.owner ?? "");
     if (host && /Definition$/.test(host.kind)) {
@@ -68,18 +62,18 @@ function planRelation(before: An, kind: string, from: Element | undefined, to: E
   } else if (param) {
     next = (content) => insertInside(content, from, (indent) => paramLines(from, [to], param, indent));
   } else if (kind === "include") {
-    if (from.kind !== "UseCaseUsage" || to.kind !== "UseCaseUsage") throw new store.UserError("「包含」只能連接兩個使用案例。");
     next = (content) => insertInside(content, from, (indent) => `${indent}include ${qn(to.qualifiedName)};\n`);
   } else if (kind === "compose") {
     // 結構分解：在上層定義內加入一個以下層定義為型別的零件
-    if (from.kind !== "PartDefinition" || to.kind !== "PartDefinition") throw new store.UserError("結構分解只能連接兩個定義（part def）。");
-    if (from.id === to.id) throw new store.UserError("不能把元素放進自己裡面。");
-    next = (content) => insertInside(content, from, (indent) => `${indent}part ${quote(to.name)} : ${qn(to.qualifiedName)};\n`);
+    // 同一個定義放進同一個上層第二次：換一個不重複的零件名稱，之後的連接才分得出是哪一個。
+    // 已經有同型別的零件時，也不能和定義同名：那些零件的型別只寫短名稱，會被新零件蓋住而找錯對象
+    const inner = before.elements.filter((x) => x.owner === from.id), taken = new Set(inner.map((x) => x.name));
+    if (inner.some((x) => x.kind === "PartUsage" && x.typeIds.includes(to.id))) taken.add(to.name);
+    let part = to.name;
+    for (let n = 2; taken.has(part); n++) part = `${to.name}${n}`;
+    next = (content) => insertInside(content, from, (indent) => `${indent}part ${quote(part)} : ${qn(to.qualifiedName)};\n`);
   } else if (kind === "connect" || kind === "succession" || kind === "transition") {
-    const owner = ownerOf(from);
-    if (!owner || owner.id !== to.owner) throw new store.UserError("兩端必須在同一個上層元素內。");
-    if (kind === "succession" && !/^Action/.test(owner.kind)) throw new store.UserError("先後順序只能建立在同一個任務或活動之內。");
-    if (kind === "transition" && !/^State/.test(owner.kind)) throw new store.UserError("狀態轉換只能建立在同一個模式之內。");
+    const owner = ownerOf(from)!;
     const text = kind === "connect" ? `connect ${quote(from.name)} to ${quote(to.name)};`
       : kind === "transition" ? `transition first ${quote(from.name)} then ${quote(to.name)};`
       : `first ${quote(from.name)} then ${quote(to.name)};`;
@@ -90,6 +84,9 @@ function planRelation(before: An, kind: string, from: Element | undefined, to: E
   }
   return { file, kind, from, to, apply: next };
 }
+
+/** 可以標層級（@LayerTag）的類別：需求類、風險、設計決策；和右欄「層級」同一套規則（Inspector.tsx 的 DesignTags）。 */
+const layerTaggable = (cat: { id: string; keyword: string }) => cat.keyword === "requirement" || cat.id === "Risk" || cat.id === "DesignDecision";
 
 /** 說明性標記能不能掛在這個元素上（metamodel.ts 的 META[].for）。 */
 export function metaApplies(spec: MetaSpec, el: Element, a: An): boolean {
@@ -144,9 +141,33 @@ export function mount(app: Express): void {
     const next = parent
       ? insertInside(content, parent, (indent) => snippetFor(req.body, before.elements, indent))
       : insertInto(content, inFile(before, file), ROOT_PACKAGE, cat.pkg, (indent) => snippetFor(req.body, before.elements, indent));
-    const r = await store.saveFile(id, file, next, author(req), `新增${cat.zh}：${String(req.body.name).trim()}`);
+    let content2 = next, a = await store.analyzeProject(id, { file, content: next });
+    if (!a.ok) return res.status(422).json({ saved: false, diagnostics: a.diagnostics });
+    const old = new Set(before.elements.map((e) => e.id)), name = String(req.body.name).trim();
+    const fresh = () => a.elements.find((e) => !old.has(e.id) && e.name === name && e.category === cat.id && (cat.keyword.endsWith("part def") ? /Definition$/ : /(?<!Reference)Usage$/).test(e.kind));
+    // 層級標記（@LayerTag）：只用在右欄本來就能標層級的類別
+    if (req.body.layer) {
+      if (!layerTaggable(cat)) throw new store.UserError(`「${cat.zh}」不能標層級。`);
+      const el = fresh();
+      if (!el) throw new store.UserError("新增後找不到這個元素，未儲存。");
+      content2 = setLayerText(content2, el, String(req.body.layer));
+      a = await store.analyzeProject(id, { file, content: content2 });
+      if (!a.ok) return res.status(422).json({ saved: false, diagnostics: a.diagnostics });
+    }
+    // 放進上層的結構：同一次儲存裡建立定義，也在上層加一個以它為型別的零件（組成），復原一次就都回來
+    if (req.body.composeInto) {
+      const el = fresh(), whole = before.elements.find((e) => e.id === req.body.composeInto);
+      if (!el || !whole) throw new store.UserError("找不到要放進去的上層，未儲存。");
+      const plan = planRelation(a, "compose", a.elements.find((e) => e.qualifiedName === whole.qualifiedName && e.kind === whole.kind), el);
+      if (plan.file !== file) throw new store.UserError("上層在另一個檔案。請先不選上層，新增後再用「組成」放進去。");
+      content2 = plan.apply(content2);
+      a = await store.analyzeProject(id, { file, content: content2 });
+      if (!a.ok) return res.status(422).json({ saved: false, diagnostics: a.diagnostics });
+    }
+    const r = await store.saveFile(id, file, content2, author(req), `新增${cat.zh}：${name}`);
     if (!r.saved) return res.status(422).json({ saved: false, diagnostics: r.analysis.diagnostics });
-    res.json({ saved: true, ...(await view(id)), ...(hold ? { holdWarning: hold } : {}) });
+    a = r.analysis;
+    res.json({ saved: true, created: fresh()?.id ?? null, ...(await view(id)), ...(hold ? { holdWarning: hold } : {}) });
   }));
 
   // 引導模式：新增關係
@@ -246,25 +267,28 @@ export function mount(app: Express): void {
     res.json({ saved: true, selected: el.id, ...(await view(id)) });
   }));
 
-  // 刪除元素，連同指向它的關係
+  // 刪除元素，連同指向它的關係與註解。id 刪一個，ids 一次刪多個：全部成功才儲存，只有一個提交（復原一次就全部回來）
+  const deleteIds = (b: { id?: unknown; ids?: unknown } | undefined) => (Array.isArray(b?.ids) ? b.ids.map(String) : b?.id ? [String(b.id)] : []);
   app.post("/api/projects/:id/elements/delete", wrap(async (req, res) => {
     const id = pid(req);
     const before = await store.analyzeProject(id);
     if (!before.ok) throw new store.UserError("模型目前有錯誤，請先到模型頁的「原始碼」修正。");
-    const el = before.elements.find((e) => e.id === req.body.id);
-    if (!el) throw new store.UserError("找不到這個元素。");
-    const file = editable(el).file;
-    const outside = before.relations.filter((r) => (r.from === el.id || r.to === el.id) && r.file !== file);
-    if (outside.length) throw new store.UserError(`還有 ${outside.length} 條寫在其他檔案（${[...new Set(outside.map((r) => r.file))].join("、")}）的關係指向它，請先移除。`);
-    let next: string;
-    if (el.kind === "Package") {
-      if (!isUserPackage(el)) throw new store.UserError("這是工具依類別建立的套件，不能刪除。");
-      if (before.elements.some((e) => e.owner === el.id)) throw new store.UserError(`「${el.name}」裡面還有項目，請先把它們移出來。`);
-      next = deletePackageText(await store.readFile(id, file), el, before.elements.find((e) => e.id === el.owner));
-    } else next = deleteElementText(await store.readFile(id, file), el, before.elements, before.relations.filter((r) => r.file === file));
-    const r = await store.saveFile(id, file, next, author(req), `刪除：${el.shortName ?? ""} ${el.name}`.trim());
+    const plan = await planDelete(id, before, deleteIds(req.body));
+    if (!plan.after.ok) return res.status(422).json({ saved: false, diagnostics: plan.after.diagnostics });
+    const r = await store.saveFile(id, plan.file, plan.content, author(req), `刪除：${plan.names.slice(0, 5).join("、")}${plan.names.length > 5 ? ` 等 ${plan.names.length} 項` : ""}`);
     if (!r.saved) return res.status(422).json({ saved: false, diagnostics: r.analysis.diagnostics });
     res.json({ saved: true, ...(await view(id)) });
+  }));
+
+  // 刪除前的預覽：和真的刪除走同一份規則，套用後重新解析再比對，不儲存。不能刪時回傳原因
+  app.post("/api/projects/:id/elements/delete/preview", wrap(async (req, res) => {
+    const id = pid(req);
+    const before = await store.analyzeProject(id);
+    if (!before.ok) throw new store.UserError("模型目前有錯誤，請先到模型頁的「原始碼」修正。");
+    const ids = deleteIds(req.body);
+    const plan = await planDelete(id, before, ids);
+    if (!plan.after.ok) throw new store.UserError(`刪除後模型會有錯誤，不能刪除：${plan.after.diagnostics[0]?.message ?? ""}（第 ${plan.after.diagnostics[0]?.line ?? "?"} 行）`);
+    res.json(previewOf(before, plan, ids));
   }));
 
   // 套件：建立。先放在根套件；第一次把項目拖進來時，會搬到那個項目所在的套件底下。
@@ -303,6 +327,17 @@ export function mount(app: Express): void {
       return a.ok;
     };
     const names: string[] = [];
+    // 同時建立新套件：直接建在第一個項目所在的地方，和搬移一起存成一個提交
+    const fresh = String(req.body?.newPackage ?? "").trim();
+    if (fresh) {
+      if (a.elements.some((e) => e.kind === "Package" && e.name === fresh)) throw new store.UserError(`已經有叫「${fresh}」的套件。`);
+      const own = find(first.owner);
+      const home = isUserPackage(own) ? find(own.owner) : own;
+      if (home?.kind !== "Package") throw new store.UserError(`「${first.name}」寫在「${home?.name ?? "別的項目"}」裡面，不能單獨搬進套件。`);
+      if (!(await step(insertBody(content, home, (indent) => packageText(fresh, a.elements.filter((e) => e.owner === home.id), indent))))) return res.status(422).json({ saved: false, diagnostics: a.diagnostics });
+      pkgId = a.elements.find((e) => e.kind === "Package" && e.name === fresh && e.owner === home.id)?.id ?? null;
+      if (!pkgId) throw new store.UserError("建立套件後找不到它，未儲存。");
+    }
     for (const eid of ids) {
       const el = find(eid);
       if (!el) throw new store.UserError("找不到要搬移的項目。");
@@ -648,6 +683,8 @@ export function mount(app: Express): void {
       if (!owner || !type || !nf || !nt) throw new store.UserError("找不到這條組成線的兩端。");
       if (nf.kind !== "PartDefinition" || nt.kind !== "PartDefinition") throw new store.UserError("組成線兩端都必須是系統定義（系統、次系統、元件、外部對象）。");
       if (nf.id === nt.id) throw new store.UserError("不能把元素放進自己裡面。");
+      // 這條線本身不算，其餘的組成會不會繞回自己
+      if (composeLoops({ elements: before.elements.filter((e) => e.id !== u.id), relations: [] }, nf.id, nt.id)) throw new store.UserError(`「${nf.name}」已經在「${nt.name}」的下層，不能再反過來放進去。`);
       editable(nf);
       const file = u.file;
       let content = await store.readFile(id, file);

@@ -784,23 +784,30 @@ test("刪除定義會連同看不到的實例一起刪；被其他元素引用�
   await call(`${I}/api/projects`, "POST", { id: "t5", name: "刪除測試", kind: "annual" });
   let v5 = (await call(`${I}/api/projects/t5`)).data;
   const f5 = (name: string, kind?: string) => v5.analysis.elements.find((e: any) => e.name === name && (!kind || e.kind === kind));
-  // 火箭被需求的 subject 引用：要先處理需求
+  // 下一層還有次系統：不能刪，說明是哪幾個（MOD-21，2026-12-01 起的規則）；刪掉次系統時，火箭裡的零件一起拿掉
   let r = await call(`${I}/api/projects/t5/elements/delete`, "POST", { id: f5("火箭", "PartDefinition").id });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error, /下一層還有 3 個元素（推進次系統、航電次系統、回收次系統）/);
+  for (const [name, usage] of [["推進次系統", "推進"], ["航電次系統", "航電"], ["回收次系統", "回收"]]) {
+    r = await call(`${I}/api/projects/t5/elements/delete`, "POST", { id: f5(name, "PartDefinition").id });
+    assert.equal(r.status, 200, JSON.stringify(r.data).slice(0, 300));
+    v5 = r.data;
+    assert.equal(f5(usage, "PartUsage"), undefined);
+  }
+  // 火箭被需求的 subject 引用：要先處理需求
+  r = await call(`${I}/api/projects/t5/elements/delete`, "POST", { id: f5("火箭", "PartDefinition").id });
   assert.equal(r.status, 400);
   assert.match(r.data.error, /REQ-SYS-001/);
   r = await call(`${I}/api/projects/t5/elements/delete`, "POST", { id: f5("遠地點高度").id });
   assert.equal(r.status, 200, JSON.stringify(r.data).slice(0, 200));
   v5 = r.data;
-  // 現在只剩實例 rocket 與零件引用：刪定義時一併刪除
+  // 現在只剩實例 rocket：刪定義時一併刪除
   r = await call(`${I}/api/projects/t5/elements/delete`, "POST", { id: f5("火箭", "PartDefinition").id });
   assert.equal(r.status, 200, JSON.stringify(r.data).slice(0, 300));
   v5 = r.data;
   assert.equal(v5.analysis.ok, true);
   assert.equal(f5("火箭"), undefined);
   assert.equal(f5("rocket"), undefined);
-  // 次系統定義原本被火箭的零件引用，火箭刪掉後可以直接刪
-  r = await call(`${I}/api/projects/t5/elements/delete`, "POST", { id: f5("推進次系統", "PartDefinition").id });
-  assert.equal(r.status, 200, JSON.stringify(r.data).slice(0, 300));
 });
 
 test("重複的關係被拒絕；復原上一步會還原模型修改", async () => {
