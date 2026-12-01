@@ -28,6 +28,8 @@ interface Props<R> {
   /** 外部再加一道列篩選（例如熱圖點格子） */
   preFilter?: (r: R) => boolean;
   rowClass?: (r: R) => string | undefined;
+  /** 表格太寬時在自己的區域內左右捲動，不把整頁撐寬 */
+  fit?: boolean;
 }
 
 const csvCell = (s: string) => (/[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s);
@@ -104,7 +106,7 @@ export function DataTable<R>(p: Props<R>) {
       )}
       {p.above}
       {p.rows.length === 0 ? <div className="body">{p.empty ?? "沒有資料。"}</div> : rows.length === 0 ? <p className="body">沒有符合搜尋或篩選條件的列。</p> : (
-        <div className="tscroll">
+        <div className={`tscroll ${p.fit ? "fit" : ""}`}>
           <table>
             <thead><tr>{cols.map((c) => (
               <th key={c.key} aria-sort={sort?.key === c.key ? (sort.dir === 1 ? "ascending" : "descending") : undefined}>

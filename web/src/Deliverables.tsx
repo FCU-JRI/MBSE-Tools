@@ -124,7 +124,7 @@ export function Fmea({ view, selectedId, onSelect }: Props) {
     </div>
   );
   return (
-    <DataTable name="FMEA" title="FMEA 風險矩陣" book={bookOf(view)} rows={sorted} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)} above={grid} preFilter={pre}
+    <DataTable fit name="FMEA" title="FMEA 風險矩陣" book={bookOf(view)} rows={sorted} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)} above={grid} preFilter={pre}
       hint="全專案一張，用「篩選」的層級看任務、系統、次系統、元件各自的風險。層級優先取風險上的 @LayerTag；沒有就由風險連到的元素推出（連到多個時取最低層），都沒有歸「未分層」。"
       filters={[{ id: "layer", label: "層級", options: [...LAYERS.map(([id, zh]): [string, string] => [id, `${zh}（${risks.filter((e) => layerById.get(e.id)?.layer === id).length}）`]), ["none", `未分層（${risks.filter((e) => !layerById.get(e.id)?.layer).length}）`]], test: (e, v) => (layerById.get(e.id)?.layer || "none") === v }]}
       chips={[
