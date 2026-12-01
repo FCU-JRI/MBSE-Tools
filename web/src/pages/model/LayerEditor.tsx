@@ -97,12 +97,21 @@ export function LayerEditor({ p, M, P, k, spec, onOpen, onStep, stepping, childr
     const cur = svg.current ? svg.current.getBoundingClientRect().width / W : 1;
     setFit(false); setZoom(f === "one" ? 1 : Math.max(0.3, Math.min(2, f === "in" ? cur * 1.2 : cur / 1.2)));
   };
-  const reveal = useRef<string | null>(null), revealing = useRef(0);
+  // 觸控從圓點拉線時不要變成捲動（其他地方照常捲動）。React 的觸控事件不能取消，所以直接加在 svg 上
+  useEffect(() => {
+    if (!svgEl) return;
+    const f = (e: TouchEvent) => { if ((e.target as globalThis.Element).closest?.("[data-dot]") && e.cancelable) e.preventDefault(); };
+    svgEl.addEventListener("touchstart", f, { passive: false });
+    return () => svgEl.removeEventListener("touchstart", f);
+  }, [svgEl]);
+  /** 要捲到看得到的元素；near 為 true 時，已經看得到就不動 */
+  const reveal = useRef<string | null>(null), near = useRef(false), revealing = useRef(0);
   useEffect(() => () => clearTimeout(revealing.current), []);
   useLayoutEffect(() => {
     const id = reveal.current, n = id ? nodeOf.get(id) : undefined;
     if (!n) return;
-    reveal.current = null;
+    const only = near.current;
+    reveal.current = null; near.current = false;
     // 等右欄打開、圖重新排好再捲
     // 不放在清除函式裡：等待時畫面重繪，也不能取消捲動
     clearTimeout(revealing.current);
@@ -111,6 +120,7 @@ export function LayerEditor({ p, M, P, k, spec, onOpen, onStep, stepping, childr
       const c = canvas.current, b = g?.getBoundingClientRect();
       if (!b || !c) return;
       const r = safeArea(c);
+      if (only && b.left + Math.min(b.width, 80) <= r.right && b.right - Math.min(b.width, 80) >= r.left && b.top >= r.top && b.bottom <= r.bottom) return;
       c.scrollLeft += b.left + b.width / 2 - (r.left + r.right) / 2;
       const dy = b.top + b.height / 2 - (r.top + r.bottom) / 2;
       if (narrow()) window.scrollBy(0, dy); else if (scroller.current) scroller.current.scrollTop += dy;
@@ -131,7 +141,7 @@ export function LayerEditor({ p, M, P, k, spec, onOpen, onStep, stepping, childr
   const locate = useCallback((id: string) => {
     const e = byId.get(id);
     if (!e) return;
-    reveal.current = id;
+    reveal.current = id; near.current = false;
     const name = e.kind === "Comment" ? "註解" : `「${e.name}」`;
     if (drawn(spec).has(id)) { say(`已新增${name}。`); return; }
     // 有自己的層級圖、但還沒放進系統的，在模型地圖最下面
@@ -299,6 +309,8 @@ export function LayerEditor({ p, M, P, k, spec, onOpen, onStep, stepping, childr
       return;
     }
     pickOnly(el);
+    // 右欄打開後可能蓋住或擠走剛選的框（手機的右欄在下方）：看不到就捲到看得到
+    reveal.current = el; near.current = true;
     const open = opens(n);
     if (open && !e.key) last.current = { go: () => goTo(open), t: performance.now(), x: e.clientX, y: e.clientY };
   };
@@ -449,7 +461,7 @@ export function LayerEditor({ p, M, P, k, spec, onOpen, onStep, stepping, childr
           onCreate={async (name) => (picked.length ? move({ newPackage: name }, `已建立套件「${name}」，並把選取的元素搬進去。`) : (await run(() => api(`/projects/${pid}/packages`, "POST", { name }), `已建立套件「${name}」。`)).error)} />}
         {pop.type === "comment" && <CommentAsk target={one && one.kind !== "Comment" ? one : null} layer={owner ? byId.get(owner) ?? null : null} busy={busy} onSave={async (aboutId, text) => {
           const { v, error } = await run(() => api(`/projects/${pid}/comments`, "POST", { aboutId, text }), "已新增註解。");
-          if (v) { setPop(null); if (v.created) { reveal.current = v.created; pickOnly(v.created); } }
+          if (v) { setPop(null); if (v.created) { reveal.current = v.created; near.current = false; pickOnly(v.created); } }
           return error;
         }} />}
       </Popup>}

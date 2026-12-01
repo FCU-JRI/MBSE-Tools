@@ -82,6 +82,7 @@ svg.ld { display: block; width: 100%; min-width: 1060px; height: auto; }
 .ld .ld-dot { cursor: crosshair; touch-action: none; opacity: 0; }
 .ld .ld-dot .dot { fill: var(--ink); stroke: var(--bg); stroke-width: 1.5; }
 .ld .ld-dot .area { fill: transparent; }
+.ld .ld-dot .area, .ld .ld-dot .dot { touch-action: none; } /* 設在 g 上沒有作用，要設在圓點本身 */
 .ld .ld-n:hover > .ld-dot, .ld .ld-n.sel > .ld-dot, .ld .ld-n:focus-visible > .ld-dot, .ld.linking .ld-dot { opacity: 1; }
 .ld .ld-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
 .ld .ld-hit:hover { stroke: var(--ink); stroke-opacity: 0.12; }
