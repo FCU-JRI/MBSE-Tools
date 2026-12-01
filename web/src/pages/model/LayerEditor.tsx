@@ -119,8 +119,8 @@ export function LayerEditor({ p, M, P, k, spec, onOpen, onStep, stepping, childr
       const g = [...(svg.current?.querySelectorAll<SVGGElement>("[data-node]") ?? [])].find((x) => x.dataset.node === n.id);
       const c = canvas.current, b = g?.getBoundingClientRect();
       if (!b || !c) return;
-      const r = safeArea(c);
-      if (only && b.left + Math.min(b.width, 80) <= r.right && b.right - Math.min(b.width, 80) >= r.left && b.top >= r.top && b.bottom <= r.bottom) return;
+      const seen = safeArea(c), r = safeArea(c, true);
+      if (only && b.left + Math.min(b.width, 80) <= seen.right && b.right - Math.min(b.width, 80) >= seen.left && b.top >= seen.top && b.bottom <= seen.bottom) return;
       c.scrollLeft += b.left + b.width / 2 - (r.left + r.right) / 2;
       const dy = b.top + b.height / 2 - (r.top + r.bottom) / 2;
       if (narrow()) window.scrollBy(0, dy); else if (scroller.current) scroller.current.scrollTop += dy;
@@ -472,7 +472,9 @@ export function LayerEditor({ p, M, P, k, spec, onOpen, onStep, stepping, childr
 const TITLE: Record<Pop["type"], string> = { kind: "選擇關係類型", use: "選擇零件", list: "從清單選", delete: "確認刪除", packages: "套件", comment: "新增註解" };
 const under = (el: globalThis.Element) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.bottom + 4 }; };
 /** 零件的使用：寫出它在哪裡 */
-const useName = (byId: Map<string, Element>, id: string) => { const e = byId.get(id), o = byId.get(e?.owner ?? ""); return e ? `${e.name}${e.kind === "PartUsage" && o ? `（在 ${o.name} 裡）` : ""}` : id; };
+const useName = (byId: Map<string, Element>, id: string) => { const e = byId.get(id), o = byId.get(e?.owner ?? ""); return e ? `${e.name}${isPart(byId, e) ? `（在 ${o!.name} 裡）` : ""}` : id; };
+/** 寫在定義裡的零件。套件裡的 part（例如利害關係人）是一般元素 */
+const isPart = (byId: Map<string, Element>, e: Element) => e.kind === "PartUsage" && /Definition$/.test(byId.get(e.owner ?? "")?.kind ?? "");
 
 /** 就地改名：Enter 儲存、Esc 取消；中文輸入法組字中的 Enter 不送出。失敗時保留輸入的內容並說明原因 */
 function Rename({ el, onSave, onClose }: { el: Element; onSave: (text: string) => Promise<string | null>; onClose: () => void }) {
@@ -521,7 +523,7 @@ function ListPick({ a, from, ok, meta, where, onPick }: { a: View; from: Element
   return <>
     <p className="caption">從「{from ? label(from) : ""}」連到：</p>
     <input className="input" placeholder="搜尋名稱或編號" value={q} onChange={(e) => setQ(e.target.value)} aria-label="搜尋對象" />
-    {hits.slice(0, 200).map((e) => <button key={e.id} type="button" className="ld-pick" onClick={() => onPick(e.id)}>{e.kind === "PartUsage" ? useName(byId, e.id) : label(e)}<small>{meta.categories.find((c) => c.id === e.category)?.zh ?? ""}{e.kind === "PartUsage" ? "・零件" : `・${where(e.id)}`}</small></button>)}
+    {hits.slice(0, 200).map((e) => <button key={e.id} type="button" className="ld-pick" onClick={() => onPick(e.id)}>{isPart(byId, e) ? useName(byId, e.id) : label(e)}<small>{meta.categories.find((c) => c.id === e.category)?.zh ?? ""}{isPart(byId, e) ? "・零件" : `・${where(e.id)}`}</small></button>)}
     {!hits.length && <p className="caption">沒有可以連的對象。</p>}
     {hits.length > 200 && <p className="caption">還有 {hits.length - 200} 個，請輸入名稱縮小範圍。</p>}
   </>;

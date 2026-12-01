@@ -117,7 +117,7 @@ export function withExtras(spec: Spec, M: Model, P: Placing, k: string): Spec {
   zone("註解", P.comments.filter((c) => P.aboutOf(c).some((x) => all.has(x)) || (k === REST && P.home(c.id) === REST)), commentNode);
   for (const c of P.comments) if (out.nodes.some((n) => n.id === c.id)) for (const x of P.aboutOf(c)) {
     const t = nodeOf.get(x);
-    if (t) out.edges.push({ k: "link", f: c.id, t, dash: true, mark: "none", under: true });
+    if (t) out.edges.push({ k: "link", f: c.id, fs: "t", t, ts: "b", my: out.nodes.find((n) => n.id === c.id)!.y - 14, dash: true, mark: "none", under: true });
   }
   return out;
 }

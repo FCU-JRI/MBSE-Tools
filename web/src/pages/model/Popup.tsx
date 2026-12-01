@@ -4,18 +4,20 @@ import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 export interface Rect { left: number; top: number; right: number; bottom: number }
-/** 看得到圖的範圍：圖的捲動區，扣掉蓋在上面的工具列和下方的右欄 */
-export function safeArea(canvas: Element | null): Rect {
+/** 看得到圖的範圍：圖的捲動區，扣掉蓋在上面的工具列和下方的右欄。scroll：算要捲多少，工具列當成已經貼在畫面上緣 */
+export function safeArea(canvas: Element | null, scroll = false): Rect {
   const r: Rect = { left: 8, top: 8, right: window.innerWidth - 8, bottom: window.innerHeight - 8 };
   const cut = (b: DOMRect | undefined) => { if (b) { r.left = Math.max(r.left, b.left); r.right = Math.min(r.right, b.right); r.top = Math.max(r.top, b.top); r.bottom = Math.min(r.bottom, b.bottom); } };
-  cut(canvas?.getBoundingClientRect());
+  // 圖只限制左右（它只左右捲）；上下看外面的捲動區，圖很矮時按鈕才有地方放
+  const area = canvas?.getBoundingClientRect();
+  cut(area && new DOMRect(area.x, 0, area.width, window.innerHeight));
   const narrow = window.matchMedia("(max-width: 860px)").matches;
   cut(narrow ? undefined : canvas?.closest(".ld-scroll")?.getBoundingClientRect());
   if (narrow) {
     const side = document.querySelector(".work > .side.right:not([hidden])")?.getBoundingClientRect();
     if (side && side.top < window.innerHeight) r.bottom = Math.min(r.bottom, side.top - 8);
     const hint = canvas?.closest(".ld-wrap")?.querySelector(".ld-hint")?.getBoundingClientRect();
-    if (hint && hint.top < 120) r.top = Math.max(r.top, hint.bottom);
+    if (hint && (scroll || hint.top < 120)) r.top = Math.max(r.top, scroll ? hint.height + 56 : hint.bottom); // 捲動後工具列（約 50px）和說明列會貼在畫面上緣
   }
   return r;
 }

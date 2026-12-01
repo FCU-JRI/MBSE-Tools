@@ -273,10 +273,10 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
   // 同一個定義有多個使用時，每一種寫法各列一項，不自動選。選項的值是實際要連的兩端
   const addable = useMemo(() => {
     const cands = els.filter((e) => (e.category || isVariant(e) || /^Requirement/.test(e.kind)) && /(Usage|Definition)$/.test(e.kind) && e.kind !== "ReferenceUsage" && e.id !== el.id);
-    const home = (x: string) => { const u = byId.get(x), o = byId.get(u?.owner ?? ""); return u?.kind === "PartUsage" && o ? `${u.name}（在 ${o.name} 裡）` : u ? label(u) : ""; };
+    const home = (x: string) => { const u = byId.get(x), o = byId.get(u?.owner ?? ""); return u?.kind === "PartUsage" && /Definition$/.test(o?.kind ?? "") ? `${u.name}（在 ${o!.name} 裡）` : u ? label(u) : ""; };
     return new Map(REL_KINDS.map(({ kind }) => {
       const seen = new Map<string, string>();
-      for (const e of cands) for (const c of relationChoices(view.analysis, kind, el.id, e.id)) if (!seen.has(`${c.from}|${c.to}`)) seen.set(`${c.from}|${c.to}`, c.from === el.id ? (c.to === e.id ? (e.kind === "PartUsage" ? home(e.id) : label(e)) : home(c.to)) : `${home(c.from)} → ${home(c.to)}`);
+      for (const e of cands) for (const c of relationChoices(view.analysis, kind, el.id, e.id)) if (!seen.has(`${c.from}|${c.to}`)) seen.set(`${c.from}|${c.to}`, c.from === el.id ? home(c.to) : `${home(c.from)} → ${home(c.to)}`);
       return [kind, [...seen]] as const;
     }).filter(([, list]) => list.length));
   }, [view, el.id]); // eslint-disable-line react-hooks/exhaustive-deps
