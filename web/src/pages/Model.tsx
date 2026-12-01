@@ -18,10 +18,13 @@ import type { Add, Go, Live } from "./model/layout.ts";
 import { fwOf } from "../Process.tsx";
 import { layerDef } from "./model/canvas.ts";
 import { diagramLayer, fileLayers, layerTools } from "./model/framework.ts";
-import { defaultParent, drawn, placing, REST, specRest, withExtras } from "./model/place.ts";
+import { chartsOf, defaultParent, drawn, placing, REST, specRest, withExtras } from "./model/place.ts";
 import { diagramCss, SCREEN } from "./model/svgString.ts";
 import { useDiagrams } from "./model/useDiagrams.ts";
 import { ProductTree } from "./model/ProductTree.tsx";
+import { LayerTree } from "./model/LayerTree.tsx";
+import type { ListSpec } from "./model/LayerTree.tsx";
+import { CategoryList } from "./model/CategoryList.tsx";
 import { ElementPage } from "./model/ElementPage.tsx";
 import "./model.css";
 
@@ -40,7 +43,9 @@ export function ModelPage(p: PageProps) {
   const P = useMemo(() => placing(view, M, meta.categories.map((c) => c.id)), [view, M, meta]);
   const { extra, ready, save: saveExtra, adopt } = useDiagrams(id, readOnly, view.analysis, p.onNotice);
   const k = current(M, p.spot.diagramId, ready ? extra.custom : null);
-  const open = useCallback((to: string) => p.setSpot({ diagramId: to }), [p.setSpot]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 左欄點了某層的類別：中間改列出這個類別的元素；換圖就回到圖
+  const [listCat, setListCat] = useState<ListSpec | null>(null);
+  const open = useCallback((to: string) => { setListCat(null); p.setSpot({ diagramId: to }); }, [p.setSpot]); // eslint-disable-line react-hooks/exhaustive-deps
   const selectedId = p.sel?.type === "element" ? p.sel.id : null;
   const source = p.spot.source;
   const [busy, setBusy] = useState(false);
@@ -74,9 +79,9 @@ export function ModelPage(p: PageProps) {
   /** 伺服器一起回傳自訂圖與標註時（搬移、復原），直接用它的 */
   const changed = (v: View) => { const d = (v as View & { diagrams?: Diagrams }).diagrams; if (d) adopt(d); p.setView(v); p.onNotice(""); };
 
-  // 復原、重做（MOD-13）：在圖上由畫布處理（位置要一起換回來）；元素說明頁沒有畫布，才由這裡處理
+  // 復原、重做（MOD-13）：在圖上由畫布處理（位置要一起換回來）；元素說明頁和類別列表沒有畫布，才由這裡處理
   const handle = useRef<DiagramHandle | null>(null);
-  const chart = !k.startsWith("e:");
+  const chart = !k.startsWith("e:") && !listCat;
   const step = async (dir: "undo" | "redo") => {
     if (readOnly || busy || !view.history?.[dir]) return;
     if (chart) { await handle.current?.step(dir); return; }
@@ -126,7 +131,7 @@ export function ModelPage(p: PageProps) {
   const viewName = (x: string) => (x === "map" ? "模型地圖" : x === REST ? "還沒歸到任何一層" : M.V.get(x)?.title ?? x);
   const locate = (eid: string) => {
     const e = view.analysis.elements.find((x) => x.id === eid);
-    if (!e || !spec || drawn(spec).has(eid)) return;
+    if (!e || !spec || listCat || drawn(spec).has(eid)) return; // 在類別列表裡新增的留在列表
     const loose = M.V.has(viewKeyOfPart(eid)) && !M.U.get(eid)?.parent; // 有自己的層級圖、但還沒放進系統：在模型地圖最下面
     const to = loose ? "map" : P.home(eid);
     if (to === k) return;
@@ -151,22 +156,36 @@ export function ModelPage(p: PageProps) {
   // 區帶是背景、不能點，原本區帶右上角的「＋ 新增」放在畫布上方（MOD-40）
   const adds = [...new Map((spec?.zones ?? []).flatMap((z) => z.add ?? []).map((x) => [x.category, x])).values()];
 
-  const left = <ProductTree view={view} meta={meta} M={M} current={k} rest={P.rest} custom={extra.custom} onView={open} onElement={openElement} onAddDiagram={readOnly ? undefined : addDiagram} />;
+  // 可以打開的圖：名稱列的「切換圖」和左欄「全部（依類型）」共用
+  const charts = useMemo(() => chartsOf(M, extra.custom), [M, extra.custom]);
+  const selectElement = (eid: string) => p.setSel({ type: "element", id: eid }), newOf = (c: string) => page.setSel({ type: "new", category: c, parentId: null });
+  const left = <ProductTree view={view} meta={meta} M={M} current={k} rest={P.rest} custom={extra.custom} onView={open} onElement={openElement} onAddDiagram={readOnly ? undefined : addDiagram}>
+    <LayerTree view={view} meta={meta} diagrams={charts} diagramId={k} selectedId={selectedId} listCat={listCat} onDiagram={open} onList={setListCat} onCategory={newOf} onElement={selectElement} />
+  </ProductTree>;
   return (
     <Columns left={left} right={p.sel ? <SelectionPane {...page} /> : undefined}>
       <div className="model-bar">
+        <div className="model-where">
         <Crumbs M={M} k={k} custom={customDef?.title} onView={open} />
+        <select className="input model-pick" value={charts.some((c) => c.id === k) ? k : ""} onChange={(e) => open(e.target.value)} aria-label="切換圖" title="切換圖">
+          {!charts.some((c) => c.id === k) && <option value="" disabled>元素說明頁</option>}
+          {charts.map((c) => <option key={c.id} value={c.id}>{c.code} {c.title}</option>)}
+        </select>
+        {listCat && <span className="tag">列表中</span>}
+        </div>
         <span className="grow" />
-        {selectedId && M.U.has(selectedId) && chart && <button className="tbtn" onClick={() => open(`e:${selectedId}`)} title="這個元素的為什麼、判定條件、欄位與被誰引用">說明頁 →</button>}
+        {selectedId && M.U.has(selectedId) && !k.startsWith("e:") && <button className="tbtn" onClick={() => open(`e:${selectedId}`)} title="這個元素的為什麼、判定條件、欄位與被誰引用">說明頁 →</button>}
         {!readOnly && <>
           <button className="tbtn" disabled={busy || !view.history?.undo} onClick={() => step("undo")} title="回到上一步（對模型的修改），Ctrl+Z">↶ 復原</button>
           <button className="tbtn" disabled={busy || !view.history?.redo} onClick={() => step("redo")} title="把剛才復原的那一步做回來，Ctrl+Y">↷ 重做</button>
         </>}
-        {def && <ExportMenu handle={handle} />}
+        {def && !listCat && <ExportMenu handle={handle} />}
         <button className="tbtn" aria-pressed={source} onClick={() => p.setSpot({ source: !source })} title="SysML v2 文字原始碼">{"</>"} 原始碼</button>
       </div>
       <div className={`model-main ${source ? "with-source" : ""}`}>
-        {!chart ? <div className="ld-scroll"><ElementPage M={M} id={k.slice(2)} onElement={openElement} onView={open} /></div>
+        {listCat
+          ? <CategoryList key={`${listCat.layer}:${listCat.category}`} view={view} meta={meta} spec={listCat} selectedId={selectedId} readOnly={readOnly} onElement={selectElement} onNew={newOf} onClose={() => setListCat(null)} />
+          : !chart ? <div className="ld-scroll"><ElementPage M={M} id={k.slice(2)} onElement={openElement} onView={open} /></div>
           : !def || !ready || !asked ? <p className="body muted ld-wait">載入中</p>
           : <div className="ld-page">
               <style>{LAYER_CSS}</style>

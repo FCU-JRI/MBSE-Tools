@@ -7,7 +7,7 @@ import { CATEGORIES } from "./metamodel.ts";
 import { buildModel, viewKeyOfPart } from "../web/src/pages/model/views.ts";
 import { specFor } from "../web/src/pages/model/layout.ts";
 import { layerDef } from "../web/src/pages/model/canvas.ts";
-import { defaultParent, placing, REST, specRest, withExtras } from "../web/src/pages/model/place.ts";
+import { chartsOf, defaultParent, placing, REST, specRest, withExtras } from "../web/src/pages/model/place.ts";
 import { patchesOf } from "../web/src/pages/model/useDiagrams.ts";
 import { ALL_LINKS, buildGraph, LINK_TOOLS, loopSide } from "../web/src/model.ts";
 import { bandBoxes } from "../web/src/shapes.ts";
@@ -255,4 +255,11 @@ test("標註與自訂圖：只送改過的那一張", () => {
   assert.deepEqual(patchesOf(from, from), []);
   assert.deepEqual(patchesOf(from, { ...from, notes: { ...from.notes, L1: n("二") } }), [{ notes: { diagram: "L1", list: n("二") } }]);
   assert.deepEqual(patchesOf(from, { custom: [c("a", ["x"]), c("d")], notes: { bdd: n("舊圖") } }), [{ custom: c("a", ["x"]) }, { custom: c("d") }, { custom: { id: "custom:b", remove: true } }, { notes: { diagram: "L1", list: [] } }]);
+});
+
+test("可以打開的圖：模型地圖、每一層、還沒歸到任何一層、自訂圖各一次，沒有舊的六種圖", async () => {
+  const { M } = await load(BODY), list = chartsOf(M, [{ id: "custom:a", title: "合成自訂", members: [] }]);
+  assert.deepEqual(list.map((c) => c.id), ["map", ...M.views.map((v) => v.k), REST, "custom:a"]);
+  assert.equal(new Set(list.map((c) => c.id)).size, list.length);
+  assert.ok(list.every((c) => c.kind === "layer" || c.kind === "custom") && list.every((c) => c.title));
 });

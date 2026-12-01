@@ -1,7 +1,8 @@
 // 每個元素都找得到（MOD-07、MOD-40）：層級圖的分區放不下的，放在那一層的「這一層的其他元素」；
 // 看不出屬於哪一層的，放在「還沒歸到任何一層」。只決定畫在哪裡，不改模型，也不改 views.ts 的歸屬。
-import type { Element, View } from "../../api.ts";
+import type { Diagrams, Element, View } from "../../api.ts";
 import { stereotype } from "../../model.ts";
+import type { DiagramDef } from "../../model.ts";
 import { box, nodeH, wrap } from "./layout.ts";
 import type { DNode, Spec } from "./layout.ts";
 import { specHeight } from "./svgString.ts";
@@ -10,6 +11,13 @@ import { viewKeyOfPart } from "./views.ts";
 
 /** 「還沒歸到任何一層」這張圖的代號 */
 export const REST = "rest";
+/** 左欄與名稱列列出的圖：id 是頁面用的代號（map、L1、L2、p:…、rest、custom:…） */
+export type Chart = Pick<DiagramDef, "id" | "kind" | "code" | "title">;
+/** 可以打開的圖：模型地圖、各層、還沒歸到任何一層、自訂圖。舊的六種圖不列。 */
+export const chartsOf = (M: Model, custom: Diagrams["custom"]): Chart[] => [
+  ...[{ k: "map", title: "模型地圖" }, ...M.views, { k: REST, title: "還沒歸到任何一層" }].map((v): Chart => ({ id: v.k, kind: "layer", code: "GV", title: v.title })),
+  ...custom.map((c): Chart => ({ id: c.id, kind: "custom", code: "GV", title: c.title })),
+];
 const STRUCTURAL = new Set(["System", "Subsystem", "Component", "ExternalEntity", "DesignAlternative"]);
 
 export interface Placing {

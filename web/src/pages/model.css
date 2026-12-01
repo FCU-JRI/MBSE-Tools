@@ -4,8 +4,11 @@
 /* 名稱列、圖、原始碼都不把整頁撐寬（contain）：長的麵包屑先截短，按鈕放不下時換行，右欄才不會被推出畫面 */
 .model-bar, .model-main, .source-drawer { contain: inline-size; }
 .model-bar { flex-wrap: wrap; justify-content: flex-end; } /* 換行後按鈕仍靠右，「匯出」選單往左展開才不會出畫面 */
-.model-bar .ld-crumb { flex: 1 1 16rem; }
-.model-bar .ld-crumb + .grow { display: none; }
+/* 麵包屑、「切換圖」與「列表中」放在一起：麵包屑先截短或換行，選單一直緊跟在後面 */
+.model-where { flex: 1 1 16rem; min-width: 0; display: flex; align-items: center; gap: var(--space-2); }
+.model-where .ld-crumb { flex: 0 1 auto; }
+.model-where .tag { flex: none; }
+.model-where + .grow { display: none; }
 .model-bar .tbtn[aria-pressed="true"] { color: var(--ink); font-weight: 700; }
 .model-main { display: flex; flex: 1; min-height: 0; }
 .source-drawer { flex: none; height: 45%; min-height: 240px; display: flex; flex-direction: column; border-top: var(--stroke-hair) solid var(--line-strong); background: var(--bg); }
@@ -24,10 +27,34 @@
 /* 名稱列的「匯出 ▾」 */
 .export-menu { position: relative; }
 .export-menu .ctx-menu { position: absolute; right: 0; top: 100%; z-index: 20; min-width: 12rem; }
+.export-draft { display: flex; gap: var(--space-2); align-items: center; padding: 6px var(--space-3); }
 
 /* 右欄最下方的新增按鈕（MOD-14） */
 .inspector-new { border-top: var(--stroke-hair) solid var(--line-strong); }
 .inspector-new .btn { width: 100%; }
+
+/* 左欄依框架的層（MOD-02） */
+.model-layers { padding-top: var(--space-2); }
+.model-layer { padding: var(--space-1) 0; border-top: var(--stroke-hair) solid var(--line); }
+.model-layer:first-child { border-top: 0; }
+.model-layer .layer-row .tn { font-weight: 600; color: var(--ink); }
+.model-layer.now .layer-row .tn { font-weight: 700; }
+.layer-meta { display: flex; gap: var(--space-3); padding-left: calc(10px + var(--space-2)); min-height: 16px; }
+.layer-group { padding-top: var(--space-1); }
+.layer-group > .label { display: block; padding-top: var(--space-1); }
+.layer-warn, .layer-now { padding: 2px 0; }
+.loop-warn { margin: 0 0 var(--space-1); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.model-all { border-top: var(--stroke-hair) solid var(--line-strong); }
+.model-bar .model-pick { width: 1.8rem; padding-right: 0; flex: none; }
+
+/* 中間的類別列表 */
+.cat-list { flex: 1; min-width: 0; overflow: auto; padding: var(--space-4) var(--space-6); }
+.cat-list .section-head { display: flex; align-items: center; gap: var(--space-3); }
+.cat-list .grow { flex: 1; }
+.cat-table { width: 100%; border-collapse: collapse; margin-top: var(--space-3); }
+.cat-table th { text-align: left; font-weight: 500; font-size: 11px; color: var(--ink-faint); border-bottom: var(--stroke-hair) solid var(--line-strong); padding: 4px var(--space-2); }
+.cat-table td { border-bottom: var(--stroke-hair) solid var(--line); padding: 6px var(--space-2); vertical-align: top; cursor: pointer; }
+.cat-table tr:hover td, .cat-table tr[aria-selected="true"] td { background: var(--bg-raised, rgba(127,127,127,0.08)); }
 
 /* 左欄：產品架構樹（列用 .tree-row，這裡只排收合鈕與縮排） */
 .pt { padding-top: var(--space-3); contain: inline-size; } /* 窄螢幕左欄是滿版，長名稱截短，不把整頁撐寬 */
@@ -102,7 +129,7 @@
 /* 窄螢幕（欄位上下堆疊）：麵包屑自己一行並可換行，上方讓開左欄的收合鈕；右欄貼在畫面下緣，點元素就看得到、關得掉 */
 @media (max-width: 860px) {
   .model-bar { padding-top: 18px; }
-  .model-bar .ld-crumb { flex: 1 0 100%; flex-wrap: wrap; }
+  .model-bar .model-where { flex: 1 0 100%; } .model-where .ld-crumb { flex-wrap: wrap; }
   .tool-scroll { display: contents; }
   .tool-scroll > .tool-group:first-child { border-top: 0; border-left: var(--stroke-hair) solid var(--line); }
   .tool-ask { scroll-margin-bottom: calc(42vh + 6.5rem); } /* 讓開貼在下緣的右欄（最高 40vh）和畫布最上面的提醒 */

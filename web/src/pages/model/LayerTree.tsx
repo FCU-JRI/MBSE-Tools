@@ -1,27 +1,25 @@
-// 模型頁左欄（MOD-02）：最上方搜尋 → 框架檔的各層（由上而下）→ 最下方「全部（依類型）」。
+// 模型頁左欄下半（MOD-02、MOD-03）：產品架構樹（ProductTree.tsx，搜尋也在那裡）下面的「依框架的層」與「全部（依類型）」，兩段都預設收合。
 // 每層標題帶該層的進度、審查節點進度與「現在」；層底下只有兩層：該層會產生的類別（點了在中間列出元素）＋該層設計迴圈的對象。
 // 層名、順序、類別都來自框架檔；進度、對象走到第幾步、卡點警告都用伺服器算好的 view.framework。
 import { useEffect, useState } from "react";
 import type { Meta, View } from "../../api.ts";
 import { label, listOf } from "../../model.ts";
-import type { DiagramDef, DiagramKind } from "../../model.ts";
+import type { DiagramKind } from "../../model.ts";
+import type { Chart } from "./place.ts";
 import { fwOf } from "../../Process.tsx";
 import type { FwLayer, FwObject } from "../../Process.tsx";
 import { fileLayers, layerProduces } from "./framework.ts";
 
-/** 「全部（依類型）」裡的圖依種類分組；沒有圖的種類不顯示。 */
+/** 「全部（依類型）」裡的圖依種類分組；沒有圖的種類不顯示。舊的六種圖不列（Mars 2026-12-01）。 */
 const KINDS: { zh: string; kinds: DiagramKind[] }[] = [
-  { zh: "一般檢視", kinds: ["bdd", "req", "uc"] },
-  { zh: "內部連接圖", kinds: ["ibd"] },
-  { zh: "活動圖", kinds: ["act"] },
-  { zh: "狀態機圖", kinds: ["stm"] },
+  { zh: "層級圖", kinds: ["layer"] },
   { zh: "自訂圖", kinds: ["custom"] },
 ];
 
 export interface ListSpec { category: string; layer: string; layerZh: string; ids: string[] | null }
 
 export interface TreeProps {
-  view: View; meta: Meta; diagrams: DiagramDef[]; diagramId: string; selectedId: string | null;
+  view: View; meta: Meta; diagrams: Chart[]; diagramId: string; selectedId: string | null;
   /** 中間正在列出的類別（ids＝本層的元素；null＝全專案） */
   listCat: ListSpec | null;
   onDiagram: (id: string) => void; onAddDiagram?: (title: string) => void;
@@ -39,8 +37,6 @@ export function LayerTree(p: TreeProps) {
   const { view, meta } = p;
   const fw = fwOf(view);
   const els = view.analysis.elements;
-  const [q, setQ] = useState("");
-  const needle = q.trim().toLowerCase();
   // 層的資料：有 view.framework 用它（含進度），模型有錯時只用框架檔的層名
   const layers: (FwLayer | { id: string; order: number; zh: string; kind: "chain" | "loop"; objects?: undefined })[] = fw ? fw.layers : fileLayers();
   const current = fw?.layers.find((l) => !l.passed)?.id ?? null;
@@ -51,12 +47,9 @@ export function LayerTree(p: TreeProps) {
 
   return (
     <>
-      <div className="section model-filter">
-        <input className="input" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜尋名稱或編號" aria-label="搜尋圖與模型元素" />
-      </div>
-      {needle ? <SearchResults {...p} needle={needle} /> : <>
         <div className="section model-layers" aria-label="依框架的層">
-          <ul className="tree">{layers.map((l) => {
+          <button className="tree-row layer-row" aria-expanded={open.has("layers")} onClick={() => toggle("layers")}><span className="tw">{open.has("layers") ? "−" : "+"}</span><span className="tn" style={{ fontWeight: 600 }}>依框架的層</span><span className="tc">{layers.length}</span></button>
+          {open.has("layers") && <ul className="tree">{layers.map((l) => {
             const fl = fw ? (l as FwLayer) : null;
             // 數量照層級只算本層（伺服器 layerMembers，和本層 FMEA 同一套規則）；模型有錯時才退回全專案數量
             const members = (fl as (FwLayer & { members?: Record<string, string[]> }) | null)?.members;
@@ -115,37 +108,16 @@ export function LayerTree(p: TreeProps) {
                 </ul>}
               </li>
             );
-          })}</ul>
+          })}</ul>}
         </div>
         <AllByType {...p} open={open.has("all")} onToggle={() => toggle("all")} />
-      </>}
     </>
-  );
-}
-
-/** 搜尋：圖與元素一起列，點了就打開 */
-function SearchResults(p: TreeProps & { needle: string }) {
-  const hit = (...s: (string | null | undefined)[]) => s.some((x) => (x ?? "").toLowerCase().includes(p.needle));
-  const ds = p.diagrams.filter((d) => hit(d.title, d.code));
-  const es = p.view.analysis.elements.filter((e) => e.category && hit(e.name, e.shortName));
-  const catZh = (c: string | null) => p.meta.categories.find((x) => x.id === c)?.zh ?? "";
-  return (
-    <div className="section" aria-label="搜尋結果">
-      <div className="section-head"><h2 className="section-title">搜尋結果</h2><span className="label">{ds.length + es.length}</span></div>
-      {ds.length + es.length === 0 && <p className="caption muted">沒有符合的項目。</p>}
-      <ul className="tree">
-        {ds.map((d) => <li key={d.id}><button className="tree-row" aria-current={d.id === p.diagramId} onClick={() => p.onDiagram(d.id)}><span className="tid">{d.code}</span><span className="tn">{d.title}</span><span className="tc">圖</span></button></li>)}
-        {es.slice(0, 200).map((e) => <li key={e.id}><button className="tree-row" aria-current={e.id === p.selectedId} onClick={() => p.onElement(e.id)} title={label(e)}>
-          {e.shortName && <span className="tid">{e.shortName}</span>}<span className="tn">{e.name}</span><span className="tc">{catZh(e.category)}</span>
-        </button></li>)}
-      </ul>
-    </div>
   );
 }
 
 /** 最下方「全部（依類型）」：圖（依種類）與模型元素（支柱 → 類別 → 元素）。預設收合。 */
 function AllByType({ view, meta, diagrams, onAddDiagram, diagramId, selectedId, onDiagram, onCategory, onElement, open: allOpen, onToggle }: TreeProps & { open: boolean; onToggle: () => void }) {
-  const [open, setOpen] = useState<Record<string, boolean>>({ "k:一般檢視": true, "k:自訂圖": true });
+  const [open, setOpen] = useState<Record<string, boolean>>({ "k:層級圖": true, "k:自訂圖": true });
   const [naming, setNaming] = useState(false);
   const els = view.analysis.elements;
   const toggle = (k: string) => setOpen((o) => ({ ...o, [k]: !o[k] }));
