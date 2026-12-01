@@ -41,7 +41,7 @@ package Requirements {
   #derivation connection { end #derive ::> R1; end #original ::> R0; }
   #refinement dependency from Mp to R1;
 }
-package UseCases { use case <'UC-1'> U1 : UseCase { include Project::UseCases::U2; } use case <'UC-2'> U2 : UseCase; }
+package UseCases { use case <'UC-901'> U1 : UseCase { include Project::UseCases::U2; } use case <'UC-902'> U2 : UseCase; }
 package Behavior {
   action <'PH-0'> P : MissionPhase { action <'PH-1'> P1 : MissionPhase; action <'PH-2'> P2 : MissionPhase; action <'PH-3'> P3 : MissionPhase; first P1 then P2; action <'FN-2'> Inner : Function; }
   action <'FN-1'> F : Function;

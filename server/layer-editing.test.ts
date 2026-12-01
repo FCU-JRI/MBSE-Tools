@@ -63,8 +63,8 @@ const MODEL = `package Project {
         }
     }
     package UseCases {
-        use case <'UC-1'> '合成案例一' : UseCase;
-        use case <'UC-2'> '合成案例二' : UseCase;
+        use case <'UC-901'> '合成案例一' : UseCase;
+        use case <'UC-902'> '合成案例二' : UseCase;
     }
     package Requirements {
         requirement <'REQ-1'> '合成系統需求' : SystemRequirement;
