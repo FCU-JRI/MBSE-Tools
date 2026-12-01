@@ -14,7 +14,7 @@ import type { PageProps, TableGroup } from "../workspace.ts";
 import { buildModel, viewKeyOfPart } from "./model/views.ts";
 import type { Model } from "./model/views.ts";
 import { specFor, viewStats } from "./model/layout.ts";
-import type { Go, Live } from "./model/layout.ts";
+import type { Add, Go, Live } from "./model/layout.ts";
 import { fwOf } from "../Process.tsx";
 import { layerDef } from "./model/canvas.ts";
 import { diagramLayer, fileLayers, layerTools } from "./model/framework.ts";
@@ -148,6 +148,9 @@ export function ModelPage(p: PageProps) {
   // 右欄的新增表單也用同一個預設上層（表單上可以改）
   const page: PageProps = { ...p, setView: changed, setSel: (s) => p.setSel(s?.type === "new" && !s.parentId ? { ...s, parentId: defaultParent(view, k, s.category) } : s) };
 
+  // 區帶是背景、不能點，原本區帶右上角的「＋ 新增」放在畫布上方（MOD-40）
+  const adds = [...new Map((spec?.zones ?? []).flatMap((z) => z.add ?? []).map((x) => [x.category, x])).values()];
+
   const left = <ProductTree view={view} meta={meta} M={M} current={k} rest={P.rest} custom={extra.custom} onView={open} onElement={openElement} onAddDiagram={readOnly ? undefined : addDiagram} />;
   return (
     <Columns left={left} right={p.sel ? <SelectionPane {...page} /> : undefined}>
@@ -167,7 +170,7 @@ export function ModelPage(p: PageProps) {
           : !def || !ready || !asked ? <p className="body muted ld-wait">載入中</p>
           : <div className="ld-page">
               <style>{LAYER_CSS}</style>
-              {layered && <About title={title} text={note(M, k)} />}
+              {layered && <About title={title} text={note(M, k)} adds={readOnly ? [] : adds} onAdd={(c) => page.setSel({ type: "new", category: c, parentId: null })} />}
               {said?.k === k && <div className="ld-said" role="status"><p className="caption">{said.text}</p><button className="tbtn" onClick={() => setSaid(null)}>知道了</button></div>}
               <Diagram key={layered ? k : "custom"} readOnly={readOnly} view={view} meta={meta} def={def} extra={extra} pickOnOpen={def.id === justCreated} onPicked={() => setJustCreated(null)} onExtra={saveExtra} selectedId={selectedId}
                 onSelectElement={(eid) => p.setSel(eid ? { type: "element", id: eid } : null)} onSelectEdge={(e) => e && p.setSel({ type: "edge", edge: e.rel ?? e })} onNew={(c, parentId) => p.setSel({ type: "new", category: c, parentId })} onGo={onGo}
@@ -184,13 +187,13 @@ export function ModelPage(p: PageProps) {
   );
 }
 
-/** 畫布上方一列：標題、說明與圖例，可以收合（記在瀏覽器；窄畫面一開始先收合，把空間留給圖） */
-function About({ title, text }: { title: string; text: string }) {
+/** 畫布上方一列：標題、「＋ 新增」，以及可以收合的說明與圖例（收合狀態記在瀏覽器；窄畫面一開始先收合，把空間留給圖） */
+function About({ title, text, adds, onAdd }: { title: string; text: string; adds: Add[]; onAdd: (category: string) => void }) {
   const [open, setOpen] = useState(() => { try { const v = localStorage.getItem("jri.layerAbout"); return v ? v === "open" : !matchMedia("(max-width: 860px)").matches; } catch { return true; } });
   const toggle = () => setOpen((o) => { try { localStorage.setItem("jri.layerAbout", o ? "closed" : "open"); } catch { /* 只在本次有效 */ } return !o; });
   return (
     <div className="ld-about">
-      <div className="ld-about-head"><h2 className="heading ld-title">{title}</h2><button type="button" className="tbtn" aria-expanded={open} onClick={toggle}>{open ? "收合說明與圖例 ▴" : "說明與圖例 ▾"}</button></div>
+      <div className="ld-about-head"><h2 className="heading ld-title">{title}</h2>{adds.map((x) => <button key={x.category} type="button" className="tbtn" aria-label={`新增${x.label}`} onClick={() => onAdd(x.category)}>＋ {x.label}</button>)}<button type="button" className="tbtn" aria-expanded={open} onClick={toggle}>{open ? "收合說明與圖例 ▴" : "說明與圖例 ▾"}</button></div>
       {open && <><p className="body muted ld-note">{text}</p><Legend /></>}
     </div>
   );

@@ -52,8 +52,9 @@
 .ld-page { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .ld-wait { padding: var(--space-4); }
 .ld-about { flex: none; max-height: 45vh; overflow-y: auto; border-bottom: var(--stroke-hair) solid var(--line); padding: 0 var(--space-4); }
-.ld-about-head { display: flex; align-items: center; gap: var(--space-3); min-height: 36px; }
-.ld-title { margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ld-about-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); min-height: 36px; }
+.ld-about-head .tbtn { margin: 0; }
+.ld-title { margin: 0; flex: 1 1 12rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ld-note { margin: 0 0 var(--space-2); max-width: 95ch; }
 .ld-said { flex: none; display: flex; align-items: center; gap: var(--space-3); padding: 2px var(--space-4); border-bottom: var(--stroke-hair) solid var(--line); }
 .ld-said p { margin: 0; flex: 1; min-width: 0; }
