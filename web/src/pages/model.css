@@ -132,7 +132,7 @@
   .model-bar .model-where { flex: 1 0 100%; } .model-where .ld-crumb { flex-wrap: wrap; }
   .tool-scroll { display: contents; }
   .tool-scroll > .tool-group:first-child { border-top: 0; border-left: var(--stroke-hair) solid var(--line); }
-  .tool-ask { scroll-margin-bottom: calc(42vh + 6.5rem); } /* 讓開貼在下緣的右欄（最高 40vh）和畫布最上面的提醒 */
+  .tool-ask { scroll-margin-bottom: calc(42vh + 6.5rem); scroll-margin-right: 8rem; } /* 讓開貼在下緣的右欄（最高 40vh）和畫布最上面的提醒；右邊留位置給「更多」 */
   .canvas-hint.removal-note { top: var(--space-2); bottom: auto; }
   .canvas .ctx-menu, .canvas .canvas-panel { z-index: 11; } /* 右欄貼在下緣時，選單和面板要在它上面 */
   .ld-crumb > span { max-width: 100%; }
