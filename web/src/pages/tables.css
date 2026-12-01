@@ -18,9 +18,11 @@
 .tscroll { overflow-x: auto; }
 /* 欄位多的表在自己的區域內左右捲動，不把整頁撐寬 */
 .tscroll.fit { contain: inline-size; }
+/* 文字欄位留足寬度，長名稱不會縮成一行一個字 */
+.tscroll.fit td.long { min-width: 9.5rem; }
 .th-sort { background: none; border: 0; padding: 0; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; text-align: left; }
 .th-sort:hover { color: var(--ink); }
 td.mark { text-align: center; }
 tr.static { cursor: default; }
 code.expr { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
-@media print { .tscroll { overflow: visible; } .tscroll.fit { contain: none; } }
+@media print { .tscroll { overflow: visible; } .tscroll.fit { contain: none; } .tscroll.fit td.long { min-width: 0; } }

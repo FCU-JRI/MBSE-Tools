@@ -125,7 +125,7 @@ function Crumbs({ M, k, onView }: { M: Model; k: string; onView: (k: string) => 
     <nav className="ld-crumb" aria-label="目前位置">
       {items.map((c, i) => {
         const last = i === items.length - 1 && !el;
-        return <span key={c.k}>{i > 0 && <span className="faint"> › </span>}{last ? <span aria-current="page">{c.short}</span> : <button type="button" className="tbtn" onClick={() => onView(c.k)}>{c.short}</button>}</span>;
+        return <span key={c.k}>{i > 0 && <span className="faint"> › </span>}{last ? <span aria-current="page">{c.short}</span> : <button type="button" className="tbtn" title={c.short} onClick={() => onView(c.k)}>{c.short}</button>}</span>;
       })}
       {el && <><span className="faint"> › </span><span aria-current="page">{el.sn || el.name}</span></>}
     </nav>

@@ -4,7 +4,7 @@
 /* 名稱列、圖、原始碼都不把整頁撐寬（contain）：長的麵包屑先截短，按鈕放不下時換行，右欄才不會被推出畫面 */
 .model-bar, .model-main, .source-drawer { contain: inline-size; }
 .model-bar { flex-wrap: wrap; justify-content: flex-end; } /* 換行後按鈕仍靠右，「匯出」選單往左展開才不會出畫面 */
-.model-bar .ld-crumb { flex: 1 1 10rem; }
+.model-bar .ld-crumb { flex: 1 1 16rem; }
 .model-bar .ld-crumb + .grow { display: none; }
 .model-bar .tbtn[aria-pressed="true"] { color: var(--ink); font-weight: 700; }
 .model-main { display: flex; flex: 1; min-height: 0; }
@@ -42,11 +42,13 @@
 
 /* 中間：層級圖。框、線、狀態標籤的畫法在 pages/model/svgString.ts（和匯出共用），這裡只有版面與操作 */
 .model-main .ld-scroll { flex: 1; min-width: 0; overflow: auto; padding: var(--space-3) var(--space-6) var(--space-8); }
-.ld-crumb { display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; overflow: hidden; min-width: 0; padding-left: var(--space-2); }
-.ld-crumb > span { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.ld-crumb > span > .faint { flex: none; }
-.ld-crumb .tbtn { display: block; align-content: center; margin: 0; padding: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ld-crumb [aria-current="page"] { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+/* 麵包屑：放不下就換行；上層太長才截短（短的一定完整），目前這一層用得到整行寬度 */
+.ld-crumb { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); white-space: nowrap; min-width: 0; padding: 2px 0 2px var(--space-2); }
+.ld-crumb > span { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
+.ld-crumb > .faint, .ld-crumb > span > .faint { flex: none; }
+.ld-crumb .tbtn { display: block; align-content: center; min-height: 24px; max-width: 11em; margin: 0; padding: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ld-crumb [aria-current="page"] { display: block; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+@media (pointer: coarse) { .ld-crumb .tbtn { min-height: 40px; } }
 .ld-title { margin: var(--space-2) 0 var(--space-1); }
 .ld-note { margin: 0 0 var(--space-2); max-width: 95ch; }
 .ld-legend { display: flex; flex-wrap: wrap; gap: 6px var(--space-4); align-items: center; margin-bottom: var(--space-4); }
@@ -120,8 +122,8 @@ svg.ld { display: block; width: 100%; min-width: 1060px; height: auto; }
 /* 窄螢幕（欄位上下堆疊）：麵包屑自己一行並可換行，上方讓開左欄的收合鈕；右欄貼在畫面下緣，點元素就看得到、關得掉 */
 @media (max-width: 860px) {
   .model-bar { padding-top: 18px; }
-  .model-bar .ld-crumb { flex: 1 0 100%; flex-wrap: wrap; }
-  .ld-crumb > span { max-width: 100%; }
+  .model-bar .ld-crumb { flex: 1 0 100%; }
+  .ld-crumb .tbtn { max-width: 100%; }
   .model-main { flex-direction: column; }
   .model-main > .toolbox { position: sticky; top: 0; z-index: 6; }
   .toolbox .tool-group { flex: none; }
