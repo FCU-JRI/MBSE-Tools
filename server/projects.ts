@@ -453,19 +453,35 @@ export type Layout = Record<string, Record<string, { x: number; y: number; w?: n
  */
 export async function remapIds(id: string, pairs: [string, string][], qnames: [string, string][]): Promise<void> {
   if (pairs.length === 0) return;
+  await locked(id, () => remap(id, pairs, qnames));
+}
+async function remap(id: string, pairs: [string, string][], qnames: [string, string][]): Promise<void> {
   const swap = (s: string, list: [string, string][], sep: string) => {
     for (const [a, b] of list) { if (s === a) return b; if (s.startsWith(a + sep)) return b + s.slice(a.length); }
     return s;
   };
-  const node = (s: string) => swap(s, pairs, "__");
-  const diagram = (s: string) => { const m = s.match(/^(ibd|stm|act):(.*)$/s); return m ? `${m[1]}:${swap(m[2], qnames, "::")}` : s; };
+  // 工具框的代號裡也有元素的識別碼：〔表〕方案比較（方案）、設計示意（風險）
+  const node = (s: string) => { const m = s.match(/^(tool:(?:trade|it):)(.*)$/s); return m ? m[1] + swap(m[2], pairs, "__") : swap(s, pairs, "__"); };
+  // p: 是層級圖（系統、次系統、元件那一層），和舊圖一樣用完整名稱
+  const diagram = (s: string) => { const m = s.match(/^(ibd|stm|act|p):(.*)$/s); return m ? `${m[1]}:${swap(m[2], qnames, "::")}` : s; };
   const layout = await readLayout(id);
   const nextLayout: Layout = {};
   for (const [d, nodes] of Object.entries(layout)) nextLayout[diagram(d)] = Object.fromEntries(Object.entries(nodes).map(([n, p]) => [node(n), p]));
   await fs.writeFile(path.join(dirOf(id), "layout.json"), JSON.stringify(nextLayout, null, 1) + "\n", "utf8");
-  const dg = await readDiagrams(id);
-  const next: Diagrams = { custom: dg.custom.map((c) => ({ ...c, members: c.members.map(node) })), notes: Object.fromEntries(Object.entries(dg.notes).map(([d, list]) => [diagram(d), list])) };
-  await fs.writeFile(path.join(dirOf(id), "diagrams.json"), JSON.stringify(next, null, 1) + "\n", "utf8");
+  // 直接改原本的檔案內容，不經過 cleanDiagrams：只換識別碼，其他一律原樣保留
+  const dg = await rawDiagrams(id);
+  const next = { ...dg, custom: dg.custom.map((c) => (Array.isArray(c?.members) ? { ...c, members: c.members.map((m) => (typeof m === "string" ? node(m) : m)) } : c)), notes: Object.fromEntries(Object.entries(dg.notes).map(([d, list]) => [diagram(d), list])) };
+  await writeRawDiagrams(id, next);
+}
+
+/** 同一個專案的版面與標註一次只改一份：兩個人同時存不同的圖，才不會讀到對方寫到一半的檔案或蓋掉對方 */
+const busyFiles = new Map<string, Promise<unknown>>();
+export function locked<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const run = (busyFiles.get(id) ?? Promise.resolve()).then(fn, fn);
+  const done = run.then(() => undefined, () => undefined);
+  busyFiles.set(id, done);
+  void done.then(() => { if (busyFiles.get(id) === done) busyFiles.delete(id); });
+  return run;
 }
 
 export async function readLayout(id: string): Promise<Layout> {
@@ -495,6 +511,63 @@ export interface Diagrams { custom: { id: string; title: string; members: string
 export async function readDiagrams(id: string): Promise<Diagrams> {
   const raw = await fs.readFile(path.join(dirOf(id), "diagrams.json"), "utf8").catch(() => "{}");
   try { return cleanDiagrams(JSON.parse(raw)); } catch { return { custom: [], notes: {} }; }
+}
+
+type RawDiagrams = { custom: ({ id?: unknown; members?: unknown[] } & Record<string, unknown>)[]; notes: Record<string, unknown> } & Record<string, unknown>;
+/** 檔案裡的原始內容，不整理也不丟掉任何東西。檔案存在但讀不懂就報錯，不當成空的，免得存檔時把內容洗掉。 */
+async function rawDiagrams(id: string): Promise<RawDiagrams> {
+  const text = await fs.readFile(path.join(dirOf(id), "diagrams.json"), "utf8").catch((e) => { if ((e as NodeJS.ErrnoException).code === "ENOENT") return "{}"; throw e; });
+  let v: Record<string, unknown> | null = null;
+  try { v = JSON.parse(text) as Record<string, unknown> | null; } catch { /* 下面一起報錯 */ }
+  const obj = (x: unknown) => typeof x === "object" && x !== null && !Array.isArray(x);
+  if (!v || !obj(v) || (v.custom !== undefined && !Array.isArray(v.custom)) || (v.notes !== undefined && !obj(v.notes))) throw new UserError("diagrams.json 的內容讀不懂，沒有儲存。請到版本紀錄把它換回上一版。");
+  return { ...v, custom: (v.custom ?? []) as RawDiagrams["custom"], notes: (v.notes ?? {}) as Record<string, unknown> };
+}
+const writeRawDiagrams = (id: string, d: RawDiagrams) => fs.writeFile(path.join(dirOf(id), "diagrams.json"), JSON.stringify(d, null, 1) + "\n", "utf8");
+
+/**
+ * 只改一張圖的標註（notes），或一張自訂圖（custom；remove＝刪除），其他內容原封不動。
+ * 超過上限就拒絕並說明原因，不會像整份寫入（PUT）那樣默默丟掉。
+ */
+export async function patchDiagrams(id: string, input: unknown): Promise<void> {
+  await readProject(id);
+  const body = (input ?? {}) as { notes?: { diagram?: unknown; list?: unknown }; custom?: { id?: unknown; title?: unknown; members?: unknown; remove?: unknown } };
+  if (!!body.notes === !!body.custom) throw new UserError("一次只能存一張圖的標註或一張自訂圖。");
+  await locked(id, async () => {
+    const raw = await rawDiagrams(id);
+    if (body.notes) {
+      const key = String(body.notes.diagram ?? ""), list = body.notes.list;
+      if (!key) throw new UserError("沒有指定是哪一張圖。");
+      if (key.length > 400) throw new UserError("這張圖的名稱（含套件）太長，超過 400 個字，標註存不進去。請縮短名稱。");
+      if (!Array.isArray(list)) throw new UserError("標註的格式不正確，沒有儲存。");
+      if (list.length > 200) throw new UserError("一張圖最多 200 則標註，沒有儲存。");
+      const had = Object.hasOwn(raw.notes, key);
+      if (list.length && !had && Object.keys(raw.notes).length >= 200) throw new UserError("最多只能有 200 張圖放標註，沒有儲存。");
+      for (const n of list as Annotation[]) {
+        if (typeof n?.text === "string" && n.text.length > 500) throw new UserError("一則標註最多 500 個字，沒有儲存。");
+        if (Number(n?.w) > 4000 || Number(n?.h) > 4000 || Math.abs(Number(n?.x)) > 100000 || Math.abs(Number(n?.y)) > 100000) throw new UserError("標註太大（寬、高上限 4000）或離原點太遠，沒有儲存。");
+      }
+      const clean = cleanDiagrams({ notes: { k: list } }).notes.k ?? [];
+      if (clean.length !== list.length) throw new UserError("有標註的格式不正確或代號重複，沒有儲存。");
+      // defineProperty：圖的名稱剛好是 __proto__ 也照樣存成一般的鍵
+      if (clean.length) Object.defineProperty(raw.notes, key, { value: clean, enumerable: true, configurable: true, writable: true }); else delete raw.notes[key];
+    } else {
+      const c = body.custom!, cid = String(c.id ?? ""), at = raw.custom.findIndex((x) => x?.id === cid);
+      if (!/^custom:[A-Za-z0-9_-]{1,32}$/.test(cid)) throw new UserError("自訂圖的代號不正確，沒有儲存。");
+      if (c.remove === true) { if (at >= 0) raw.custom.splice(at, 1); }
+      else {
+        if (at < 0 && raw.custom.length >= 50) throw new UserError("最多 50 張自訂圖，沒有儲存。請先刪除不用的。");
+        if (typeof c.title !== "string" || c.title.length > 60) throw new UserError("自訂圖的名稱最多 60 個字，沒有儲存。");
+        if (!Array.isArray(c.members) || c.members.some((m) => typeof m !== "string")) throw new UserError("自訂圖的項目格式不正確，沒有儲存。");
+        const members = [...new Set(c.members as string[])];
+        if (members.length > 500) throw new UserError("一張自訂圖最多 500 個項目，沒有儲存。");
+        if (members.some((m) => m.length > 400)) throw new UserError("有項目的名稱（含套件）太長，放不進自訂圖，沒有儲存。請縮短名稱。");
+        const next = { ...(at >= 0 ? raw.custom[at] : {}), id: cid, title: c.title.trim() || "自訂圖", members };
+        if (at >= 0) raw.custom[at] = next; else raw.custom.push(next);
+      }
+    }
+    await writeRawDiagrams(id, raw);
+  });
 }
 
 function cleanDiagrams(input: unknown): Diagrams {
@@ -531,7 +604,7 @@ function cleanDiagrams(input: unknown): Diagrams {
 export async function writeDiagrams(id: string, input: unknown): Promise<Diagrams> {
   await readProject(id);
   const clean = cleanDiagrams(input);
-  await fs.writeFile(path.join(dirOf(id), "diagrams.json"), JSON.stringify(clean, null, 1) + "\n", "utf8");
+  await locked(id, () => fs.writeFile(path.join(dirOf(id), "diagrams.json"), JSON.stringify(clean, null, 1) + "\n", "utf8"));
   return clean;
 }
 
@@ -596,7 +669,6 @@ export async function stepHistory(id: string, author: string, step: -1 | 1): Pro
   while (h.snaps[to] && (await tree(h.snaps[to])) === cur) to += step; // 內容相同的步驟直接跳過
   if (!h.snaps[to]) throw new UserError(step < 0 ? "沒有可以復原的步驟了。" : "沒有可以重做的步驟。");
   const subject = await git(dir, "log", "-1", "--pretty=%s", h.snaps[step < 0 ? to + 1 : to]);
-  const before = { layout: await readLayout(id), diagrams: await readDiagrams(id) };
   const putBack = () => git(dir, "restore", "--source=HEAD", "--staged", "--worktree", "--", "model").catch(() => "");
   try { await git(dir, "restore", `--source=${h.snaps[to]}`, "--staged", "--worktree", "--", "model"); }
   catch { await putBack(); throw new UserError("無法回到那一步。"); }
@@ -604,15 +676,23 @@ export async function stepHistory(id: string, author: string, step: -1 | 1): Pro
   if (!a.ok) { await putBack(); throw new UserError(`${step < 0 ? "復原" : "重做"}後的模型會有錯誤，已取消。`); }
   // 圖的位置與自訂圖的成員：保留現在的，只把那一步有、現在沒有的補回來（被刪掉又救回來的項目才會回到原位）
   const old = async <T>(file: string, fallback: T): Promise<T> => { try { return JSON.parse(await git(dir, "show", `${h.snaps[to]}:${file}`)) as T; } catch { return fallback; } };
-  const layout = before.layout;
-  for (const [d, nodes] of Object.entries(await old<Layout>("layout.json", {}))) {
-    if (typeof nodes !== "object" || nodes === null) continue;
-    layout[d] = { ...nodes, ...(layout[d] ?? {}) };
-  }
-  await writeLayout(id, layout);
   const ids = new Set(a.elements.map((e) => e.id));
-  const was = new Map((await old<Partial<Diagrams>>("diagrams.json", {})).custom?.map((c) => [c.id, c.members ?? []]) ?? []);
-  await writeDiagrams(id, { ...before.diagrams, custom: before.diagrams.custom.map((c) => ({ ...c, members: [...c.members, ...(was.get(c.id) ?? []).filter((m) => ids.has(m) && !c.members.includes(m))] })) });
+  const oldLayout = await old<Layout>("layout.json", {}), was = new Map((await old<Partial<Diagrams>>("diagrams.json", {})).custom?.map((c) => [c.id, c.members ?? []]) ?? []);
+  await locked(id, async () => {
+    const layout = await readLayout(id);
+    for (const [d, nodes] of Object.entries(oldLayout)) {
+      if (typeof nodes !== "object" || nodes === null) continue;
+      layout[d] = { ...nodes, ...(layout[d] ?? {}) };
+    }
+    await writeLayout(id, layout);
+    // 只補自訂圖的成員，檔案裡的其他內容原樣保留
+    const dg = await rawDiagrams(id);
+    for (const c of dg.custom) {
+      const list = Array.isArray(c?.members) ? c.members : [], add = (was.get(String(c?.id)) ?? []).filter((m) => ids.has(m) && !list.includes(m));
+      if (add.length) c.members = [...list, ...add];
+    }
+    await writeRawDiagrams(id, dg);
+  });
   await commit(dir, author, `${step < 0 ? "復原" : "重做"}：${subject}`.slice(0, 200));
   await fs.writeFile(await histFile(dir), JSON.stringify({ tip: await lastModelCommit(dir), snaps: h.snaps, pos: to }), "utf8");
 }

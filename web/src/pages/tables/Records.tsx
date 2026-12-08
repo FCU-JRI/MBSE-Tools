@@ -21,14 +21,14 @@ export function Decisions({ view, selectedId, onSelect }: Props) {
   const hold = (d: Element) => d.attrs.releaseStatus === "hold";
   const cols: Col<Element>[] = [
     { key: "id", title: "編號", text: (d) => d.shortName ?? "", cls: "id" },
-    { key: "name", title: "名稱", text: (d) => d.name },
+    { key: "name", title: "名稱", text: (d) => d.name, cls: "long" },
     { key: "layer", title: "層級", text: (d) => LAYER_ZH[d.attrs.layer ?? ""] ?? "" },
-    { key: "to", title: "方案／選定", text: (d) => targets(d).map((x) => x.shortName ?? x.name).join("、"), render: (d) => <>{targets(d).map((x, i) => <span key={x.id}>{i > 0 && "、"}{linkBtn(x, onSelect)}</span>)}</> },
+    { key: "to", title: "方案／選定", text: (d) => targets(d).map((x) => x.shortName ?? x.name).join("、"), cls: "long", render: (d) => <>{targets(d).map((x, i) => <span key={x.id}>{i > 0 && "、"}{linkBtn(x, onSelect)}</span>)}</> },
     { key: "by", title: "決策人", text: (d) => d.attrs.decidedBy ?? "" },
     { key: "on", title: "日期", text: (d) => d.attrs.decidedOn ?? "", cls: "id" },
-    { key: "why", title: "理由", text: (d) => d.attrs.rationale ?? d.attrs.why ?? "" },
+    { key: "why", title: "理由", text: (d) => d.attrs.rationale ?? d.attrs.why ?? "", cls: "long" },
     { key: "gate", title: "放行／喊卡", text: (d) => (hold(d) ? "喊卡中" : "已放行"), render: (d) => (hold(d) ? <span className="tag danger">喊卡中</span> : <span className="tag done">已放行</span>) },
-    { key: "hold", title: "喊卡原因", text: (d) => d.attrs.holdReason ?? "" },
+    { key: "hold", title: "喊卡原因", text: (d) => d.attrs.holdReason ?? "", cls: "long" },
   ];
   return (
     <DataTable fit name="決策" title="決策" book={{ id: view.project.id, ok: a.ok }} rows={rows} cols={cols} rowId={(d) => d.id} selectedId={selectedId} onSelect={(d) => onSelect(d.id)}
@@ -75,8 +75,8 @@ export function TpmTrack({ view, selectedId, onSelect }: Props) {
   const ok = (e: Element) => { const m = info(e).margin; return m == null ? null : m >= 0; };
   const cols: Col<Element>[] = [
     { key: "id", title: "編號", text: (e) => e.shortName ?? "", cls: "id" },
-    { key: "name", title: "TPM", text: (e) => e.name },
-    { key: "owner", title: "所屬", text: (e) => byId.get(e.owner ?? "")?.name ?? "" },
+    { key: "name", title: "TPM", text: (e) => e.name, cls: "long" },
+    { key: "owner", title: "所屬", text: (e) => byId.get(e.owner ?? "")?.name ?? "", cls: "long" },
     { key: "target", title: "門檻", text: (e) => e.attrs.target ?? "" },
     ...gates.map(([g, f, zh]): Col<Element> => ({ key: g, title: zh, text: (e) => e.attrs[f] ?? "", cls: "id", render: (e) => <>{e.attrs[f] ?? <span className="faint">—</span>}</> })),
     { key: "trend", title: "趨勢", text: (e) => info(e).vals.map((v) => v ?? "").join("→"), render: (e) => { const i = info(e); return <Spark vals={i.vals} thr={i.thr} dir={i.dir} />; } },
@@ -126,10 +126,10 @@ export function ElementsAll({ view, meta, selectedId, onSelect }: Props) {
   const missing = (e: Element) => !(e.attrs.why ?? "").trim() || !(e.attrs.judge ?? "").trim();
   const cols: Col<Element>[] = [
     { key: "id", title: "編號", text: (e) => e.shortName ?? "", cls: "id" },
-    { key: "name", title: "名稱", text: (e) => e.name },
+    { key: "name", title: "名稱", text: (e) => e.name, cls: "long" },
     { key: "cat", title: "類別", text: (e) => cats.get(e.category ?? "") ?? "" },
-    { key: "why", title: "為什麼", text: (e) => e.attrs.why ?? "", render: (e) => <>{e.attrs.why || <span className="tag warn">缺</span>}</> },
-    { key: "judge", title: "判定條件", text: (e) => e.attrs.judge ?? "", render: (e) => <>{e.attrs.judge || <span className="tag warn">缺</span>}</> },
+    { key: "why", title: "為什麼", text: (e) => e.attrs.why ?? "", cls: "long", render: (e) => <>{e.attrs.why || <span className="tag warn">缺</span>}</> },
+    { key: "judge", title: "判定條件", text: (e) => e.attrs.judge ?? "", cls: "long", render: (e) => <>{e.attrs.judge || <span className="tag warn">缺</span>}</> },
     { key: "refs", title: "被引用數", text: (e) => String(refs.get(e.id) ?? 0).padStart(3, "0"), render: (e) => <>{refs.get(e.id) ?? 0}</>, cls: "id" },
   ];
   return (

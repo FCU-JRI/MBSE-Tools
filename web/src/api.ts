@@ -1,11 +1,14 @@
+import type { Loc } from "./removal.ts";
 export interface Element {
   id: string; kind: string; category: string | null; name: string; shortName: string | null; qualifiedName: string;
   owner: string | null; doc: string; types: string[]; typeIds: string[]; file: string; shared: boolean; attrs: Record<string, string>; tags: string[]; line: number | null;
   /** 註解（Comment）所說明的元素 */
   about?: string[];
+  /** 在檔案裡的位置；刪除前的提醒用（removal.ts） */
+  loc?: Loc | null;
 }
 /** form：追溯到利害關係人時用的內建寫法（需求的 stakeholder、使用案例的 actor）；用 #trace 相依的沒有這個欄位 */
-export interface Relation { kind: string; from: string; to: string; line: number | null; form?: "stakeholder" | "actor" }
+export interface Relation { kind: string; from: string; to: string; line: number | null; form?: "stakeholder" | "actor"; file?: string; loc?: Loc | null; outer?: Loc | null }
 export interface Diagnostic { severity: string; message: string; file: string; line: number; column: number }
 export interface Analysis { ok: boolean; diagnostics: Diagnostic[]; elements: Element[]; relations: Relation[]; satisfaction: { requirement: string; subject: string; status: string; noConstraint?: true }[] }
 export interface Check { id: string; label: string; hint: string; manual: boolean; pass: boolean; detail: string; missing: { id: string; name: string }[] }
