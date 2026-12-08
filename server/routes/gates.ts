@@ -5,6 +5,8 @@ import * as auth from "../auth.ts";
 import * as pm from "../pm.ts";
 import * as sim from "../sim.ts";
 import { buildReport, renderDocx, renderHtml } from "../report.ts";
+import { iterations } from "../iterations.ts";
+import { budgetRows, verdictRows } from "./calc.ts";
 import { wrap, me, author, pid, view } from "./common.ts";
 
 /** 審查節點：人工確認、簽核、審查報告 */
@@ -54,7 +56,10 @@ export function mount(app: Express): void {
     if (!v.analysis.ok) throw new store.UserError("模型目前有錯誤，修正後才能產生報告。");
     const gate = String(req.query.gate ?? v.gates[0]?.id ?? "");
     const head = (await store.history(id))[0]?.commit ?? "";
-    const report = buildReport(v.project, v.analysis, v.gates, await pm.readPm(id), await sim.readSim(id), gate, head);
+    // 層級圖的計算框和畫面用同一份資料；算不出來時和畫面一樣當成沒有資料（未判定），不當成通過
+    const [budget, verdicts, its] = await Promise.all([budgetRows(id, v.analysis).catch(() => []), verdictRows(id, v.analysis).catch(() => []), iterations(id).catch(() => [])]);
+    const live = { budget, verdicts, iterations: its, fmeaThreshold: v.framework?.settings.fmeaThreshold ?? null };
+    const report = buildReport(v.project, v.analysis, v.gates, await pm.readPm(id), await sim.readSim(id), gate, head, live);
     if (req.query.format === "docx") {
       res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
       res.setHeader("Content-Disposition", `attachment; filename="${id}-${gate}-report.docx"`);
