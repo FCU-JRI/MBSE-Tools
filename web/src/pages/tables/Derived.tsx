@@ -5,6 +5,8 @@ import { methodZh } from "../../Inspector.tsx";
 import type { Props } from "../../Deliverables.tsx";
 import { DataTable } from "./DataTable.tsx";
 import type { Col } from "./DataTable.tsx";
+import { VERDICT_TEXT, verdictLookup } from "../../verdict.ts";
+import { VerdictTag } from "../../VerdictTag.tsx";
 
 const REQ = ["MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement", "MOP"];
 
@@ -12,20 +14,19 @@ export function VerifyMatrix({ view, selectedId, onSelect }: Props) {
   const a = view.analysis;
   const reqs = listOf(a.elements, ...REQ);
   const events = listOf(a.elements, "VerificationEvent", "ValidationEvent");
-  const sat = new Map(a.satisfaction.map((s) => [s.requirement, s.status]));
+  const verdict = verdictLookup(a.satisfaction);
   const verifies = (ev: Element, r: Element) => a.relations.some((x) => x.kind === "verify" && ((x.from === ev.id && x.to === r.id) || (x.from === r.id && x.to === ev.id)));
   const has = (r: Element) => events.some((ev) => verifies(ev, r));
-  const verdict = (r: Element) => sat.get(r.qualifiedName);
   const cols: Col<Element>[] = [
     { key: "id", title: "需求", text: (r) => `${r.shortName ?? ""} ${r.name}`.trim(), render: (r) => <><span className="id">{r.shortName ?? "—"}</span><div className="caption">{r.name}</div></> },
     ...events.map((ev): Col<Element> => ({ key: ev.id, title: ev.shortName ?? ev.name, text: (r) => (verifies(ev, r) ? "●" : ""), render: (r) => (verifies(ev, r) ? <span title={`${label(ev)}${ev.attrs.kind ? `　${methodZh(ev.attrs.kind)}` : ""}`}>●</span> : <span className="faint">·</span>), cls: "mark" })),
-    { key: "verdict", title: "判定", text: (r) => (verdict(r) === "holds" ? "PASS" : verdict(r) === "fails" ? "FAIL" : ""), render: (r) => (verdict(r) === "holds" ? <span className="tag done">PASS</span> : verdict(r) === "fails" ? <span className="tag danger">FAIL</span> : <span className="faint">—</span>) },
+    { key: "verdict", title: "判定", text: (r) => VERDICT_TEXT[verdict(r)], render: (r) => <VerdictTag v={verdict(r)} /> },
     { key: "gap", title: "缺口", text: (r) => (has(r) ? "" : "缺驗證"), render: (r) => (has(r) ? <span className="faint">—</span> : <span className="tag danger">缺驗證</span>) },
   ];
   return (
     <DataTable name="驗證矩陣" title="驗證矩陣" book={{ id: view.project.id, ok: a.ok }} rows={reqs} cols={cols} rowId={(r) => r.id} selectedId={selectedId} onSelect={(r) => onSelect(r.id)}
       hint="橫列是需求，直欄是驗證與確認事件，● 表示該事件驗證該需求；滑過圓點看事件名稱與方法。"
-      chips={[{ id: "gap", label: "缺驗證", test: (r) => !has(r) }, { id: "ok", label: "已有驗證", test: has }, { id: "fail", label: "FAIL", test: (r) => verdict(r) === "fails" }]}
+      chips={[{ id: "gap", label: "缺驗證", test: (r) => !has(r) }, { id: "ok", label: "已有驗證", test: has }, { id: "fail", label: "FAIL", test: (r) => verdict(r) === "fails" }, { id: "open", label: "未判定", test: (r) => verdict(r) === "undecided" }]}
       empty="還沒有需求。" />
   );
 }

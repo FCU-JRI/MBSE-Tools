@@ -366,6 +366,17 @@ export async function available(): Promise<{ ok: boolean; reason: string }> {
   return { ok: true, reason: "" };
 }
 
+/** 預跑過期判斷用：執行模擬會把整理過的輸入和結果寫回 sim.json，所以只比套上預設值並整理後的輸入與對應，不比結果。 */
+export function inputsForCompare(s: { inputs?: Record<string, any>; links?: unknown }): unknown {
+  const inputs: any = clone(DEFAULT_INPUTS);
+  for (const [g, o] of Object.entries(s.inputs ?? {})) if (inputs[g] && o && typeof o === "object") Object.assign(inputs[g], o);
+  try { return [cleanInputs(inputs), s.links ?? {}]; } catch { return [inputs, s.links ?? {}]; }
+}
+/** 模擬環境：有沒有安裝，以及模擬程式的內容 */
+export async function simEnvironment(): Promise<unknown> {
+  return [(await available()).ok, await fs.readFile(SCRIPT, "utf8").catch(() => "")];
+}
+
 export async function runSim(id: string, author: string): Promise<SimFile> {
   const av = await available();
   if (!av.ok) throw new UserError(av.reason);

@@ -502,7 +502,7 @@
    "sources": "D：6 個預設",
    "framework": "designLoop.resolved",
    "verify": "本層有超門檻未緩解風險時判否",
-   "note": "WP3 #46：是否被解決依專案門檻"
+   "note": "WP3 #46：是否被解決依專案門檻；算哪些風險（Mars 2026-11-30）：次系統另計沒有自己迴圈的直屬零件，以及有參與的介面（標記的那一層真的有迴圈算到就不重複）；元件另計直屬零件定義、任務另計任務階段，這兩種只算標成該層或沒標層級的；掛在有迴圈零件使用上的元件層風險由元件算"
   },
   {
    "id": "FW-08",
@@ -520,7 +520,7 @@
    "sources": "既有判定＋D",
    "framework": "designLoop.meets",
    "verify": "全 PASS 且 PR 核准才判是",
-   "note": "WP3 #46：constraint 判定＋「無未合併分支」代表核准（Mars 決定不接 GitHub 審查）"
+   "note": "WP3 #46：constraint 判定＋「無未合併分支」代表核准（Mars 決定不接 GitHub 審查）；沒有 constraint 或沒有滿足者的需求算未判定，不能通過（Mars 2026-11-30）"
   },
   {
    "id": "FW-09",
@@ -589,7 +589,7 @@
    "sources": "SPEC 首頁",
    "framework": "",
    "verify": "顯示算出值、門檻、餘裕",
-   "note": "WP5a #45：從數值條件取門檻顯示餘裕；只算單純條件"
+   "note": "WP5a #45：從數值條件取門檻顯示餘裕；只算單純條件；計算判定與次系統卡：每條需求算一次，沒有 constraint 或沒有滿足者的算未判定（web/src/verdict.ts）"
   },
   {
    "id": "HOME-03",
@@ -1541,7 +1541,7 @@
    "sources": "TR-06；PR #33",
    "framework": "crossCutting.verificationWithReq",
    "verify": "需求 × 驗證事件",
-   "note": ""
+   "note": "判定用共用規則，可篩「未判定」"
   },
   {
    "id": "TAB-03",
@@ -1557,7 +1557,7 @@
    "sources": "SPEC 表格",
    "framework": "designLoop.fmea",
    "verify": "熱圖與切換正常",
-   "note": "F 包：加「回頭修正」（fixNote）與「修正了」（#fix 指向的元素，可點）欄"
+   "note": "F 包：加「回頭修正」（fixNote）與「修正了」（#fix 指向的元素，可點）欄；「算到的迴圈」欄：沒有任何迴圈的本層 FMEA 算到時提醒「沒有迴圈算到」，只提醒、不擋進度；和迴圈檢查用同一份結果（riskLoops）"
   },
   {
    "id": "TAB-04",
@@ -2037,7 +2037,7 @@
    "sources": "TR-04；RFP F3",
    "framework": "designLoop.meets",
    "verify": "開 PR 時自動跑並把結果貼在 PR",
-   "note": "WP6 #49：送審時伺服器預跑 constraint、衝突、框架檢查、質量預算；無 RocketPy 標未跑"
+   "note": "WP6 #49：送審時伺服器預跑 constraint、衝突、框架檢查、質量預算；無 RocketPy 標未跑；constraint 判定分 PASS、FAIL、未判定，和首頁、FRR 同一份判定（Mars 2026-11-30）；預跑後改到會影響結果的輸入就顯示已過期，分不出來就顯示無法確認（server/prerun-inputs.ts）；只改顯示，不擋核准或合併，也不自動重跑"
   },
   {
    "id": "ANA-13",
@@ -2088,7 +2088,7 @@
    "sources": "SPEC 專案管理；server/gates.ts",
    "framework": "layers.gate",
    "verify": "節點檢查來自框架",
-   "note": "WP3 #46：節點卡加框架檢查（另列、不計入完成數）"
+   "note": "WP3 #46：節點卡加框架檢查（另列、不計入完成數）；FRR「可計算的需求皆已滿足」：沒有可判定的需求時不能通過，和送審預跑共用 overallVerdict"
   },
   {
    "id": "MGT-03",

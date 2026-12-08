@@ -19,6 +19,8 @@ export interface FwEval {
   twoSources: { id: string; name: string; category: string; missing: string[]; text: string }[];
   holdPoints: { category: string; zh: string; fromLayer: string; fromLayerZh: string; open: boolean; reason: string }[];
   approval: { ok: boolean; detail: string };
+  /** 每條風險由哪些迴圈算到；空陣列＝沒有迴圈算到 */
+  riskLoops: Record<string, { layer: string; layerZh: string; id: string | null; name: string }[]>;
 }
 export const fwOf = (v: View) => (v as View & { framework?: FwEval | null }).framework ?? null;
 

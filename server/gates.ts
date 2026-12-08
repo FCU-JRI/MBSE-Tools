@@ -2,6 +2,7 @@
 // 每個檢查回報是否通過，以及缺少的項目，讓成員知道還差什麼。
 import type { Analysis } from "./engine.ts";
 import type { Element } from "./extract.ts";
+import { judgedRequirements, overallVerdict, verdictCounts } from "../web/src/verdict.ts";
 
 export interface CheckResult {
   id: string;
@@ -152,9 +153,11 @@ export const GATES: GateDef[] = [
       { id: "anomalies", label: "沒有未結案的異常", hint: "把異常報告的狀態改為「結案」。",
         run: (c) => { const open = c.of("Anomaly").filter((e) => !/結案|closed/i.test(e.attrs.status ?? ""));
           return { pass: open.length === 0, detail: open.length ? `${open.length} 項未結案` : "無未結案異常", missing: open }; } },
-      { id: "satisfied", label: "可計算的需求皆已滿足", hint: "模型中的數值不符合需求條件，請檢查設計值或需求。",
-        run: (c) => { const bad = c.a.satisfaction.filter((s) => s.status === "fails");
-          return { pass: bad.length === 0, detail: `${c.a.satisfaction.length} 項判定，${bad.length} 項不滿足` }; } },
+      { id: "satisfied", label: "可計算的需求皆已滿足", hint: "不滿足的，檢查設計值或需求；未判定的，補上 require constraint、滿足者或數值；沒有需求時，先新增需求。",
+        run: (c) => { const all = judgedRequirements(c.a.elements, c.a.satisfaction), n = verdictCounts(c.a.elements, c.a.satisfaction);
+          // 和送審預跑同一個規則：未判定（沒有 constraint、沒有滿足者、算不出值）或完全沒有需求都不算通過
+          return { pass: overallVerdict(n) === "holds", detail: all.length ? `${n.holds} 項滿足，${n.fails} 項不滿足，${n.undecided} 項未判定` : "沒有可判定的需求",
+            missing: all.filter((x) => x.verdict !== "holds").map((x) => x.el) }; } },
       { id: "launch-proc", label: "發射程序、倒數程序與應變計畫", hint: "由總工程師確認。", manual: true },
       { id: "range", label: "發射場安全與法規", hint: "由指導老師確認。", manual: true },
     ],

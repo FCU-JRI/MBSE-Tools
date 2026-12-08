@@ -333,8 +333,8 @@ export function extract(raw: Raw[], files: Set<string>, shared: Set<string>, tex
       push("succession", ref(e.sourceFeature), refs(e.targetFeature)[0] ?? null, e);
     }
   }
-  // 有 require constraint 的需求：自己寫的，或從專案裡的定義繼承來的。沒有 constraint 時解析器也會回報 holds，不能當成通過
-  const own = new Set(raw.filter((e) => e["@type"] === "RequirementConstraintMembership").map((e) => ref(e.owner)).filter((id): id is string => !!id && !!byId.get(id) && inProject(byId.get(id)!)));
+  // 有 require constraint 的需求：自己寫的，或從定義繼承來的；assume constraint 是前提，不是需求條件，不算。沒有 constraint 時解析器也會回報 holds，不能當成通過
+  const own = new Set(raw.filter((e) => e["@type"] === "RequirementConstraintMembership" && e.kind !== "assumption").map((e) => ref(e.owner)).filter((id): id is string => !!id && !!byId.get(id) && inProject(byId.get(id)!)));
   const inherits = (id: string, seen = new Set<string>()): boolean => own.has(id) || (!seen.has(id) && !!seen.add(id) && (generals.get(id) ?? []).some((g) => inherits(g, seen)));
   const constrained = new Set(elements.filter((e) => /^Requirement/.test(e.kind) && inherits(e.id)).map((e) => e.qualifiedName));
   return { elements, relations, constrained };

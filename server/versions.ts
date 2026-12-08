@@ -67,7 +67,8 @@ export async function listBranches(ref: string): Promise<BranchInfo[]> {
   return out.sort((x, y) => y.date.localeCompare(x.date));
 }
 
-const branchRef = async (dir: string, name: string) => {
+/** 分支目前的提交：本機有就用本機的，沒有才用 GitHub 上的。合併、差異和預跑的過期判斷都用這一個 */
+export const branchRef = async (dir: string, name: string) => {
   if (!REF.test(name) || name === "main") throw new UserError("分支名稱不合法。");
   const local = await git(dir, "rev-parse", "--verify", "--quiet", `refs/heads/${name}`).catch(() => "");
   return local || resolve(dir, `origin/${name}`);
@@ -425,6 +426,12 @@ export async function openBranch(ref: string, sync: boolean): Promise<void> {
   }
   await commitUpgrade(ref).catch(() => undefined); // 轉換失敗不擋開啟，模型若因此無法解析，畫面上會顯示錯誤
   warnings.set(dir, await syncBranch(id, branch));
+}
+
+/** 讓一個分支跟上 GitHub 上的新提交（和分支清單相同），看送審紀錄前用。 */
+export async function refreshBranch(id: string, branch: string): Promise<void> {
+  await fetchOnce(dirOf(id));
+  await syncBranch(id, branch);
 }
 
 /** 上次和 GitHub 同步時留下的說明（接不上時才有）。 */
