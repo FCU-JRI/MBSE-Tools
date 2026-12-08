@@ -39,6 +39,7 @@ export const diagramCss = (c: Palette): string => `
 .ld .port { fill: ${c.bg}; stroke: ${c.ink}; stroke-width: 1; }
 .ld .sk-frame { fill: none; stroke: ${c.muted}; stroke-width: 1; }
 .ld .sk-b { fill: ${c.bg}; stroke: ${c.ink}; stroke-width: 1; }
+.ld .cad { text-decoration: underline; }
 .ld .sk-b.hi { stroke-width: 2; }
 .ld .tg { stroke-width: 1; fill: ${c.bg}; stroke: ${c.muted}; }
 .ld .tg-ok { fill: ${c.ink}; stroke: ${c.ink}; }
@@ -67,7 +68,8 @@ const tagW = (t: string) => Math.ceil(textW(t, 11) + [...t].length * 1.1 + 14);
 const tagSvg = (x: number, y: number, t: string, kind: string) =>
   `<rect x="${x}" y="${y}" width="${tagW(t)}" height="${TAG_H}" class="tg tg-${kind}"/>${text(x + tagW(t) / 2, y + 13, t, `tt tt-${kind}`)}`;
 
-export function nodeSvg(n: DNode, selected = false): string {
+/** screen：畫面上才畫 CAD 縮圖與「開啟 CAD」連結；匯出檔不嵌外部圖片，維持方塊配置圖 */
+export function nodeSvg(n: DNode, selected = false, screen = false): string {
   const h = nodeH(n), out: string[] = [], rx = n.frame || n.def ? 0 : 10;
   out.push(`<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${h}" rx="${rx}" class="n n-${n.frame ? "frame" : n.tone}${selected ? " is-sel" : ""}"/>`);
   if (n.frame) return out.join("") + text(n.x + 10, n.y + 17, `${n.kw ?? ""}  ${n.name}`, "kw", "start");
@@ -81,23 +83,28 @@ export function nodeSvg(n: DNode, selected = false): string {
     out.push(sep);
     n.lines.forEach((s, i) => { const m = s.startsWith("$ "); out.push(text(n.x + 8, sy + 17 + i * LINE_H, fit(m ? s.slice(2) : s, n.w - 14, 10.5), m ? "calc" : s.startsWith("→ ") ? "ln res" : "ln", "start")); });
   }
-  if (n.blocks) out.push(sep, blocksSvg(n, sy, h));
+  if (n.blocks) out.push(sep, blocksSvg(n, sy, h, screen));
   if (n.badge) out.push(tagSvg(n.x + n.w - tagW(n.badge[0]), n.y - 15, n.badge[0], n.badge[1]));
   return out.join("");
 }
 
 /** 設計示意：外框是本層的定義，裡面是組成零件（都是直角）；這一輪改到的零件用粗線 */
-function blocksSvg(n: DNode, sy: number, h: number): string {
+function blocksSvg(n: DNode, sy: number, h: number, screen: boolean): string {
   const blocks = n.blocks ?? [], cap = n.caption ?? [], out: string[] = [];
   const cols = n.w < 200 ? 2 : 3, gap = 6, bw = (n.w - 20 - (cols - 1) * gap) / cols, bh = 30;
   out.push(`<rect x="${n.x + 6}" y="${sy + 6}" width="${n.w - 12}" height="${Math.ceil(Math.max(1, blocks.length) / cols) * (bh + gap) + 6}" class="sk-frame"/>`);
-  blocks.forEach((b, i) => {
+  const frameH = Math.ceil(Math.max(1, blocks.length) / cols) * (bh + gap) + 6;
+  const url = screen && n.cad && /^https?:\/\//i.test(n.cad.url) ? esc(n.cad.url) : ""; // 只接受 http(s)
+  const thumb = !!url && n.cad!.image;
+  if (thumb) out.push(`<image href="${url}" x="${n.x + 8}" y="${sy + 8}" width="${n.w - 16}" height="${frameH - 4}" preserveAspectRatio="xMidYMid meet"/>`);
+  if (!thumb) blocks.forEach((b, i) => {
     const bx = n.x + 10 + (i % cols) * (bw + gap), by = sy + 10 + Math.floor(i / cols) * (bh + gap);
     out.push(`<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" class="sk-b${b.hi ? " hi" : ""}"/>`, text(bx + bw / 2, by + (b.sub ? 13 : 19), fit(b.name, bw - 6, 10.5), "sk-t"));
     if (b.sub) out.push(text(bx + bw / 2, by + 25, fit(b.sub, bw - 6, 10), "sk-s"));
   });
   const cy = n.y + h - 10 - (cap.length - 1) * 14;
   cap.forEach((s, i) => out.push(text(n.x + 8, cy + i * 14, s, "ln", "start")));
+  if (url) out.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${text(n.x + n.w - 8, cy + (cap.length - 1) * 14, "開啟 CAD ↗", "cad", "end")}</a>`);
   return out.join("");
 }
 
