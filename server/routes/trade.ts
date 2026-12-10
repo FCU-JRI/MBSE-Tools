@@ -3,7 +3,8 @@ import type { Element } from "../extract.ts";
 import { ROOT_PACKAGE } from "../engine.ts";
 import * as store from "../projects.ts";
 import { insertInto, quote, removeLocs } from "../edits.ts";
-import { setScoreText, setWeightText } from "../trade.ts";
+import { adjustedKey, scoreKey, setScoreText, setWeightText } from "../trade.ts";
+import { isMop } from "../../web/src/mop.ts";
 import { wrap, author, pid, view, editable, rootFile, inFile } from "./common.ts";
 import type { An } from "./common.ts";
 
@@ -24,7 +25,8 @@ export function mount(app: Express): void {
   };
   const req = (a: An, id: unknown): Element => {
     const e = a.elements.find((x) => x.id === id);
-    if (!e || !REQ.test(e.category ?? "") || e.kind !== "RequirementUsage") throw new store.UserError("準則必須是需求。");
+    // 準則是需求，也可以是性能量度（MOP，量測，不是需求；Mars 2026-12-10）
+    if (!e || !((REQ.test(e.category ?? "") && e.kind === "RequirementUsage") || isMop(e))) throw new store.UserError("準則必須是需求或性能量度（MOP）。");
     return e;
   };
   const variantsOf = (a: An, al: Element) => a.elements.filter((e) => e.owner === al.id && e.kind === "PartUsage");
@@ -93,7 +95,7 @@ export function mount(app: Express): void {
     const files = await store.listFiles(id);
     const mine = linksOf(a0, al0, r0).filter((x) => x.loc && files.includes(x.file) && x.kind === "trace");
     if (!mine.length && !linksOf(a0, al0, r0).length) throw new store.UserError("這條需求不是這個方案的準則。");
-    const steps: Step[] = variantsOf(a0, al0).flatMap((v0) => [false, true].map((adj) => (a: An) => { const v = fresh(a, v0); return v.attrLoc[`${adj ? "adjusted" : "score"}_${(r0.shortName ?? "").replace(/\W/g, "_")}`] ? { file: editable(v).file, make: (c: string) => setScoreText(c, v, fresh(a, r0), "", adj) } : null; }));
+    const steps: Step[] = variantsOf(a0, al0).flatMap((v0) => [false, true].map((adj) => (a: An) => { const v = fresh(a, v0); return v.attrLoc[adj ? adjustedKey(r0) : scoreKey(r0)] ? { file: editable(v).file, make: (c: string) => setScoreText(c, v, fresh(a, r0), "", adj) } : null; }));
     for (const link of mine) steps.push((a) => {
       const l = a.relations.find((x) => x.kind === "trace" && x.from === link.from && x.to === link.to && x.file === link.file);
       return l?.loc ? { file: l.file, make: (c) => removeLocs(c, [l.loc!]) } : null;
