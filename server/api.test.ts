@@ -487,7 +487,8 @@ test("衍生、細化、驗證方法用 SysML v2 標準庫的寫法；舊寫法�
   const count = (view: any, kind: string) => view.analysis.relations.filter((r: any) => r.kind === kind).length;
   const el = (view: any, name: string) => view.analysis.elements.find((e: any) => e.name === name);
   const fresh = (await call(M)).data;
-  assert.deepEqual([count(fresh, "derive"), count(fresh, "refine"), count(fresh, "trace")], [4, 1, 2]);
+  // 範本的細化：MOE 細化目的 1 條，加上 MOP 往上 3 條、需求細化 MOP 2 條（Mars 2026-12-10）
+  assert.deepEqual([count(fresh, "derive"), count(fresh, "refine"), count(fresh, "trace")], [4, 6, 2]);
   assert.equal(el(fresh, "飛行測試遠地點量測").attrs.kind, "VerificationMethodKind::test");
 
   // 把模型改回舊寫法並提交，模擬升級前就存在的專案
@@ -504,7 +505,7 @@ test("衍生、細化、驗證方法用 SysML v2 標準庫的寫法；舊寫法�
   // 開啟就能解析，關係一條不少；檔案已經是標準寫法
   let r = await call(M);
   assert.equal(r.data.analysis.ok, true, JSON.stringify(r.data.analysis.diagnostics).slice(0, 300));
-  assert.deepEqual([count(r.data, "derive"), count(r.data, "refine"), count(r.data, "trace")], [4, 1, 2]);
+  assert.deepEqual([count(r.data, "derive"), count(r.data, "refine"), count(r.data, "trace")], [4, 6, 2]);
   assert.equal(el(r.data, "飛行測試遠地點量測").attrs.kind, "VerificationMethodKind::test");
   assert.equal(await fs.readFile(file, "utf8"), standard, "轉換結果和新專案的範本完全相同");
   // 轉換單獨提交成一筆，不和使用者的修改混在一起

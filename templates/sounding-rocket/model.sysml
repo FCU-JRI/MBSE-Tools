@@ -46,7 +46,7 @@ package Project {
     // ───────── 結構 ─────────
     package Structure {
         part def '火箭' :> System {
-            #mop attribute apogee : LengthValue;
+            #mop #tpm attribute apogee : LengthValue;
             #mop #tpm attribute dryMass : MassValue;
             part '推進' : '推進次系統';
             part '航電' : '航電次系統';
@@ -61,7 +61,6 @@ package Project {
         part rocket : '火箭' {
             :>> apogee = 2900 [m];
             :>> dryMass = 18.5 [kg];
-            :>> '推進' { :>> totalImpulse = 9200 ['N⋅s']; }
         }
         // MOP 往上追到 MOE：遠地點與乾重直接追到遠地點誤差，總衝量經過遠地點（上一層的 MOP）
         #refinement dependency from '火箭'::apogee to NGOs::'遠地點誤差';
@@ -116,22 +115,11 @@ package Project {
         satisfy '遠地點高度' by rocket;
         #refinement dependency from '遠地點高度' to Structure::'火箭'::apogee;
 
-        requirement <'REQ-SYS-002'> '乾重上限' : SystemRequirement {
-            doc /* 火箭乾重應不超過 20 kg。 */
-            subject r : '火箭';
-            require constraint { r.dryMass <= 20 [kg] }
-        }
-        #derivation connection { end #derive ::> '乾重上限'; end #original ::> NGOs::'遠地點誤差'; }
-        satisfy '乾重上限' by rocket;
-        #refinement dependency from '乾重上限' to Structure::'火箭'::dryMass;
 
         requirement <'REQ-PROP-001'> '總衝量' : SubsystemRequirement {
             doc /* 推進次系統應提供不低於 9000 N·s 的總衝量。 */
-            subject p : '推進次系統';
-            require constraint { p.totalImpulse >= 9000 ['N⋅s'] }
         }
         #derivation connection { end #derive ::> '總衝量'; end #original ::> '遠地點高度'; }
-        satisfy '總衝量' by rocket.'推進';
         #refinement dependency from '總衝量' to Structure::'推進次系統'::totalImpulse;
     }
 
