@@ -156,6 +156,7 @@ export function insertInside(content: string, target: Element, make: (indent: st
 // ───────── 修改與刪除 ─────────
 import type { Loc, Relation } from "./extract.ts";
 import { removalOf, within } from "../web/src/removal.ts";
+import { attrRef } from "../web/src/mop.ts";
 
 /** 位元組欄位（從 1 起算）轉成該行字串的索引。 */
 function charIndex(lineText: string, byteCol: number): number {
@@ -375,13 +376,15 @@ export function setConditionText(content: string, el: Element, c: { type: string
     drop(cur?.subjectLine ?? null); drop(cur?.constraintLine ?? null);
     return lines.filter((l) => l !== "\u0000").join("\n");
   }
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(c.attribute)) throw new UserError("屬性名稱只能用英數與底線，例如 mass。");
+  // 屬性可以是英數名稱，也可以是中文名稱的性能量度（MOP），寫成 s.'觸水下降率'
+  const attrName = c.attribute.trim().replace(/^'(.*)'$/s, "$1");
+  if (!attrName || /['\n\r{};]/.test(attrName)) throw new UserError("屬性名稱不能空白，也不能有引號、大括號或分號。");
   if (!OPS.has(c.op)) throw new UserError("比較方式只能是 ≥、≤、=、>、<。");
   if (!/^-?\d+(\.\d+)?([eE]-?\d+)?$/.test(c.value.trim())) throw new UserError("值必須是數字。");
   const unit = unitLiteral(c.unit);
   const param = cur?.param || "s";
   const num = c.value.trim().includes(".") || /[eE]/.test(c.value) ? c.value.trim() : `${c.value.trim()}.0`;
-  const expr = `${param}.${c.attribute} ${c.op} ${num}${unit ? ` ${unit}` : ""}`;
+  const expr = `${param}.${attrRef(attrName)} ${c.op} ${num}${unit ? ` ${unit}` : ""}`;
   const indentOf = (n: number) => (lines[n - 1] ?? "").match(/^\s*/)?.[0] ?? "";
   const subjectText = (ind: string) => `${ind}subject ${param} : ${c.type};`;
   const reqText = (ind: string) => `${ind}require constraint { ${expr} }`;

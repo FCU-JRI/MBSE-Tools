@@ -345,7 +345,9 @@ export async function saveShared(file: string, content: string): Promise<{ saved
   return { saved: true, analysis };
 }
 
-export async function sources(id: string, override?: { file: string; content: string }): Promise<Source[]> {
+export async function sources(id: string, override?: { file: string; content: string } | Map<string, string>): Promise<Source[]> {
+  // 一次改好幾個檔案（例如性能量度的舊格式轉換）時傳 Map：檔名 → 內容
+  const over = override instanceof Map ? override : new Map(override ? [[override.file, override.content]] : []);
   const dir = dirOf(id);
   await readProject(id); // 專案不存在就到此為止，不要在下面替它建出空資料夾
 // 元模型庫以工具內的版本為準；專案內的副本（給 Claude 與離線閱讀用）不同時就更新，隨下一次儲存提交
@@ -361,9 +363,9 @@ export async function sources(id: string, override?: { file: string; content: st
     if ((await fs.readFile(path.join(dir, "lib", f), "utf8").catch(() => "")) !== text) await fs.writeFile(path.join(dir, "lib", f), text, "utf8").catch(() => {});
   }
   const files = await listFiles(id);
-  if (override && !files.includes(override.file)) files.push(override.file);
+  for (const f of over.keys()) if (!files.includes(f)) files.push(f);
   for (const f of files) {
-    if (override?.file === f) { out.push([f, upgradeText(override.content)]); continue; }
+    if (over.has(f)) { out.push([f, upgradeText(over.get(f)!)]); continue; }
     // 舊寫法（#derive dependency 等）轉成標準庫的寫法並寫回檔案，隨下一次儲存提交（F-36）
     const text = await fs.readFile(path.join(dir, "model", f), "utf8");
     const next = upgradeText(text);
@@ -373,7 +375,7 @@ export async function sources(id: string, override?: { file: string; content: st
   return out;
 }
 
-export async function analyzeProject(id: string, override?: { file: string; content: string }): Promise<Analysis> {
+export async function analyzeProject(id: string, override?: { file: string; content: string } | Map<string, string>): Promise<Analysis> {
   return analyze(await sources(id, override), await listShared());
 }
 
@@ -386,6 +388,18 @@ export async function saveFile(id: string, file: string, content: string, author
   const dir = dirOf(id);
   await fs.writeFile(path.join(dir, "model", file), content, "utf8");
   const sha = await commit(dir, author, message || `更新 ${file}`);
+  return { saved: true, analysis, commit: sha };
+}
+
+/** 一次存好幾個檔案，只提交一次（復原一步就整個回去）。先解析，有錯誤就全部不寫。 */
+export async function saveFiles(id: string, changes: Map<string, string>, author: string, message: string): Promise<{ saved: boolean; analysis: Analysis; commit?: string }> {
+  for (const file of changes.keys()) if (!FILE.test(file) || SHARED_FILE.test(file) || file === "JRI.sysml") throw new UserError("檔名不合法。");
+  const next = new Map([...changes].map(([f, c]) => [f, upgradeText(c)]));
+  const analysis = await analyzeProject(id, next);
+  if (!analysis.ok) return { saved: false, analysis };
+  const dir = dirOf(id);
+  for (const [file, content] of next) await fs.writeFile(path.join(dir, "model", file), content, "utf8");
+  const sha = await commit(dir, author, message);
   return { saved: true, analysis, commit: sha };
 }
 

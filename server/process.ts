@@ -10,6 +10,7 @@ import { dirOf, git, parseRef } from "./projects.ts";
 import type { Project } from "./projects.ts";
 import type { Element } from "./extract.ts";
 import { CATEGORIES } from "./metamodel.ts";
+import { isMop, mopGraph } from "../web/src/mop.ts";
 
 export interface StepDef {
   id: string;
@@ -92,11 +93,11 @@ export const STEPS: StepDef[] = [
     example: "推進次系統應提供不低於 9000 N·s 的總衝量。",
     todo: "把每條系統層需求往下分給各次系統，並指定由誰做到。",
     how: ["按「到模型頁做這一步」打開「次系統層需求」新增表單，內容用「應」字，按「新增」。", "在右欄「關係」選「衍生自」，對象選它來自的系統層需求，按「加入關係」。", "再選負責的次系統，在它的右欄「關係」選「滿足」，對象選這條需求，按「加入關係」。"] },
-  { id: "mops", zh: "性能量度", nasa: "8.12–8.13", categories: ["MOP"], question: "用哪些工程指標追蹤系統性能是否達標？",
-    why: "性能量度把效能量度與需求變成可以持續追蹤的工程數值（TPM）。", link: { kind: "derive", to: ["MOE", "SystemRequirement", "SubsystemRequirement"], zh: "支撐哪個量度或需求", direction: "out" },
-    example: "引擎總衝量（N·s）、起飛質量（kg）",
-    todo: "訂出追蹤系統性能是否達標的工程數值。",
-    how: ["按「到模型頁做這一步」打開「性能量度」新增表單（左欄在「參數」底下），按「新增」。", "在右欄「關係」選「衍生自」，對象選它支撐的效能量度或需求，按「加入關係」。"] },
+  { id: "mops", zh: "性能量度", nasa: "8.12–8.13", categories: ["MOP"], question: "設計出來的東西，要量哪些可以量的性能特性？",
+    why: "性能量度（MOP）是設計產出、可以量的特性（不是需求），往上追到效能量度；需求再寫它的門檻，重點項目標成 TPM 持續追蹤。", link: { kind: "refine", to: ["MOE", "MOP"], zh: "往上細化到哪個效能量度（或上一層 MOP）", direction: "out" },
+    example: "觸水下降率（m/s）、乾重（kg）",
+    todo: "在系統、次系統或元件上訂出可以量的性能特性，並往上連到效能量度。",
+    how: ["按「到模型頁做這一步」打開「性能量度」新增表單：選所屬結構、填量什麼（不寫「應」與門檻）、選量綱，「往上連到」選效能量度。", "要持續追蹤的，在 MOP 的右欄勾「標成 TPM」，再填各審查節點的值。", "需求寫門檻：在需求的右欄「所量的性能量度」選它，數值條件直接用這個屬性。"] },
   { id: "risks", zh: "風險", nasa: "—", categories: ["Risk"], question: "哪些地方可能出錯？後果多嚴重？怎麼降低？",
     why: "有了結構與功能，才能逐一檢視每個部分的失效方式。這一步來自 AEAS 與 FMEA 的要求，不在 NASA-HDBK-1009A 內。",
     example: "降落傘未展開；嚴重度 5、可能性 2；雙重觸發",
@@ -208,7 +209,14 @@ export function evaluateProcess(a: Analysis): StepStatus[] {
       ...of("SubsystemRequirement", "ComponentRequirement").filter((e) => !outTo(e, ["derive"], ["SystemRequirement", "SubsystemRequirement"])).map((e) => ({ id: e.id, text: `${name(e)} 沒有從上層需求衍生。` })),
       ...of("SubsystemRequirement", "ComponentRequirement").filter((e) => !a.relations.some((r) => r.kind === "satisfy" && r.to === e.id)).map((e) => ({ id: e.id, text: `${name(e)} 還沒有指定由誰滿足。` })),
     ],
-    mops: () => (of("MOP").length < 1 ? atLeast("MOP", 1, "至少定義一項性能量度。") : of("MOP").filter((e) => !outTo(e, LOOSE, ["MOE", "SystemRequirement", "SubsystemRequirement", "MOP"])).map((e) => ({ id: e.id, text: `${name(e)} 沒有支撐任何量度或需求。` }))),
+    // 新寫法（#mop 屬性）要追到 MOE；舊格式（寫成需求）照舊只看有沒有往上連，並提醒轉換（Mars 2026-12-10）
+    mops: () => {
+      if (of("MOP").length < 1) return atLeast("MOP", 1, "至少定義一項性能量度。");
+      const g = mopGraph(a.elements, a.relations);
+      return of("MOP").flatMap((e) => isMop(e)
+        ? (g.moesOf(e).length ? [] : [{ id: e.id, text: `${name(e)} 還沒有往上追到效能量度（MOE）。` }])
+        : !outTo(e, LOOSE, ["MOE", "SystemRequirement", "SubsystemRequirement", "MOP"]) ? [{ id: e.id, text: `${name(e)} 沒有支撐任何量度或需求（舊格式，請轉換）。` }] : []);
+    },
     risks: () => [
       ...atLeast("Risk", 1, "至少評估一項風險。"),
       ...of("Risk").filter((e) => !(Number(e.attrs.severity) && Number(e.attrs.likelihood) && (e.attrs.mitigation ?? "").trim())).map((e) => ({ id: e.id, text: `${name(e)} 還缺嚴重度、可能性或緩解措施。` })),

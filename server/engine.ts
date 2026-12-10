@@ -82,6 +82,12 @@ export async function analyze(sources: readonly Source[], shared: readonly strin
       // 解析器回報的欄位是 UTF-8 位元組位置，中文字一個字佔三個位元組，不能直接當字串索引
       (file, loc) => Buffer.from(lines.get(file)?.[loc.line - 1] ?? "", "utf8").subarray(Math.max(0, loc.col - 1)).toString("utf8"));
     extracted = ex;
+    // 需求的數值條件原文（require constraint { … }，裡面沒有大括號的寫法）：TPM 的門檻與餘裕從細化 MOP 的需求讀（web/src/mop.ts）
+    for (const e of ex.elements) {
+      if (e.kind !== "RequirementUsage" || !e.line || !e.endLine) continue;
+      const m = /require\s+constraint\s*\{([^{}]*)\}/.exec((lines.get(e.file) ?? []).slice(e.line - 1, e.endLine).join("\n"));
+      if (m) e.cond = m[1].replace(/\s+/g, " ").trim();
+    }
     try {
       const verdicts = await model.verifySatisfaction();
       satisfaction = verdicts.map((v: any) => ({

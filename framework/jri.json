@@ -1,11 +1,12 @@
 {
   "version": 1,
   "name": "JRI 系統工程框架",
-  "source": "JRI 建模路徑圖白板（Mars 定案，2026-11-24）；決定紀錄見 PR 說明",
+  "source": "JRI 建模路徑圖白板（Mars 定案，2026-11-24）；MOE、MOP、需求、TPM 分開（Mars 2026-12-10，依 NASA SP-2016-6105 Rev2 §4.1.1.2.6、§4.2.1.2.5）；決定紀錄見 PR 說明",
   "principles": [
     { "id": "alternate", "zh": "需求與設計交替：每一層＝需求進來 → 設計迴圈 → 設計限制 → 推導下一層需求；下一層需求不得直接從上一層需求拆出" },
     { "id": "holdPoint", "zh": "遇到設計就喊卡：該層迴圈未到「是否符合需求＝是」，不得推導下一層需求" },
-    { "id": "twoSources", "zh": "下一層需求有兩個來源：上一層需求（#derivation）＋上一層設計產出（#basis）" },
+    { "id": "twoSources", "zh": "下一層需求有兩個來源：上一層需求（#derivation）＋上一層設計產出（#basis）；有數值的需求再用細化（#refinement）指到它所量的 MOP" },
+    { "id": "measures", "zh": "MOE、MOP、需求、TPM 各自不同：MOE 是任務層的成功判準；MOP 是設計產出、可以量的特性（不寫「應」與門檻），往上追到 MOE；需求寫某個 MOP 的門檻；TPM 是從 MOP 挑出、每個審查節點記錄目前值的重點項目" },
     { "id": "escalate", "zh": "互卡往上交：介面、共用預算、整體性能、環境影響、時序的衝突由工具從 constraint 檢出，交總工程師裁決，結果留決策紀錄" },
     { "id": "standardSource", "zh": "原始碼一律標準 SysML v2；自訂資訊只用標準 metadata" },
     { "id": "frameworkAsData", "zh": "框架寫成資料：工具讀這份檔案執行卡點與檢查；改流程改這份檔案，不改程式" },
@@ -38,7 +39,7 @@
     { "id": "Goal", "status": "existing" },
     { "id": "Objective", "status": "existing" },
     { "id": "MOE", "status": "existing", "planned": "加 attribute level : SuccessLevel（最低、完全、額外）" },
-    { "id": "MOP", "status": "existing" },
+    { "id": "MOP", "status": "existing", "sysml": "所屬結構上的 attribute，標 #mop（標準庫 ParametersOfInterestMetadata::MeasureOfPerformance）", "note": "舊格式（requirement … : MOP）只讀，用「舊格式轉換」改成新寫法" },
     { "id": "SystemRequirement", "status": "existing" },
     { "id": "SubsystemRequirement", "status": "existing" },
     { "id": "ComponentRequirement", "status": "existing" },
@@ -57,7 +58,7 @@
     { "id": "RosterEntry", "status": "existing" },
     { "id": "Anomaly", "status": "existing" },
     { "id": "QCRecord", "status": "existing" },
-    { "id": "MissionRequirement", "zh": "任務需求", "status": "planned", "sysml": "requirement def MissionRequirement" },
+    { "id": "MissionRequirement", "zh": "任務需求", "status": "existing", "sysml": "requirement def MissionRequirement" },
     { "id": "DesignAlternative", "zh": "設計方案", "status": "planned", "sysml": "variation part def ＋ variant（SysML v2 標準）" },
     { "id": "TradeStudy", "zh": "方案比較", "status": "planned", "sysml": "標準庫 TradeStudies：TradeStudy、EvaluationFunction、TradeStudyObjective" },
     { "id": "Interface", "zh": "介面", "status": "planned", "sysml": "port def（帶物理量）＋ interface def；兩端數字用 assert constraint" },
@@ -76,7 +77,9 @@
     { "id": "criterionScale", "zh": "準則評分標準", "sysml": "@CriterionScale", "fields": ["scale1", "scale3", "scale5"], "note": "寫在當準則的需求上" },
     { "id": "tradeSensitivity", "zh": "權重敏感度", "sysml": "@TradeSensitivity", "fields": ["sensitivity"], "note": "寫在設計方案上" },
     { "id": "fix", "zh": "風險回頭修正", "sysml": "#fix dependency＋Risk.fixNote", "note": "從風險指向被修正的元素；修正後的分數寫在候選的 adjusted_<需求編號>" },
-    { "id": "tpmTrend", "zh": "TPM 各節點的值", "sysml": "@TpmTrend", "fields": ["atProposal", "atMDR", "atPDR", "atCDR", "atTRR", "atFRR"], "note": "一個審查節點一個欄位；右欄只顯示專案啟用的節點" }
+    { "id": "tpmTrend", "zh": "TPM 各節點的值", "sysml": "@TpmTrend", "fields": ["atProposal", "atMDR", "atPDR", "atCDR", "atTRR", "atFRR"], "note": "一個審查節點一個欄位；右欄只顯示專案啟用的節點" },
+    { "id": "mop", "zh": "性能量度", "sysml": "#mop（ParametersOfInterestMetadata::MeasureOfPerformance）", "note": "標在所屬結構的屬性上；往上用 #refinement 連到 MOE 或上一層 MOP" },
+    { "id": "tpm", "zh": "TPM", "sysml": "#tpm", "note": "標在 MOP 上（#mop #tpm）；門檻與餘裕取自細化這個 MOP 的需求" }
   ],
 
   "designLoop": {
@@ -97,8 +100,8 @@
         "done": { "check": "requirementsHaveValues", "zh": "本層需求的數值條件都有算出值" } },
       { "id": "meets", "zh": "是否符合需求", "decision": true, "where": "auto", "owner": "reviewer",
         "done": { "check": "constraintsPassAndApproved", "zh": "本層需求的 constraint 與模擬全部 PASS，且組長在 PR 核准" }, "onNo": "tradeStudy" },
-      { "id": "outputs", "zh": "產出設計限制", "holdPoint": true, "produces": ["Interface", "BudgetAllocation", "DesignDecision"], "where": "model", "owner": "chiefEngineer",
-        "done": { "check": "meetsIsYes", "zh": "「是否符合需求」為是才解鎖；下一層需求只能從這裡推導" } }
+      { "id": "outputs", "zh": "產出設計限制", "holdPoint": true, "produces": ["Interface", "BudgetAllocation", "DesignDecision", "MOP"], "where": "model", "owner": "chiefEngineer",
+        "done": { "check": "meetsIsYes", "zh": "「是否符合需求」為是才解鎖；下一層需求只能從這裡推導。設計產出包含 MOP（下一層要量、要定門檻的特性）" } }
     ]
   },
 
@@ -128,8 +131,12 @@
       "before": [
         { "id": "functions", "zh": "功能拆解", "produces": ["Function"], "where": "model", "owner": "chiefEngineer", "done": { "check": "phaseHasFunction", "zh": "每個任務階段的功能都列出" } },
         { "id": "allocateSystems", "zh": "分配到各系統", "produces": ["System", "ExternalEntity"], "where": "model", "owner": "chiefEngineer", "done": { "check": "functionAllocated", "zh": "每個功能都分配到某個系統；外部提供的系統只管介面" } },
-        { "id": "systemReqs", "zh": "系統需求", "produces": ["SystemRequirement", "MOP"], "where": "model", "owner": "chiefEngineer",
-          "derivedFrom": ["MissionRequirement"], "basisFrom": "missionProfile", "done": { "check": "tracedAndVerifiable", "zh": "每條追溯到任務需求，且有驗證方法" } }
+        { "id": "systemMops", "zh": "系統的性能量度（MOP）", "produces": [], "where": "model", "owner": "chiefEngineer",
+          "done": { "check": "mopsTraceToMoe:System", "zh": "每個 MOE 至少一個 MOP；系統層每個 MOP 都追到 MOE（直接或經過上一層 MOP）" } },
+        { "id": "systemReqs", "zh": "系統需求", "produces": ["SystemRequirement"], "where": "model", "owner": "chiefEngineer",
+          "derivedFrom": ["MissionRequirement", "MOE", "Objective"], "basisFrom": "missionProfile", "done": { "check": "tracedAndVerifiable", "zh": "每條追溯到任務需求、MOE 或目的，且有驗證方法" } },
+        { "id": "systemReqMops", "zh": "系統需求指到所量的 MOP", "produces": [], "where": "model", "owner": "chiefEngineer",
+          "done": { "check": "reqMeasuresMop:SystemRequirement", "zh": "有數值條件的系統需求都用細化指到它所量的 MOP" } }
       ],
       "loopSteps": ["proposal", "tradeStudy", "fmea", "resolved", "cad", "calc", "meets", "outputs"],
       "loopOwner": "chiefEngineer",
@@ -139,16 +146,24 @@
     { "id": "subsystem", "order": 4, "zh": "次系統層級", "kind": "loop", "subject": "Subsystem", "forEach": true,
       "before": [
         { "id": "allocateSubsystems", "zh": "分配到各次系統", "produces": ["Subsystem"], "where": "model", "owner": "chiefEngineer", "done": { "check": "functionAllocated", "zh": "每個系統功能都分配到次系統" } },
-        { "id": "subsystemReqs", "zh": "次系統需求", "produces": ["SubsystemRequirement", "MOP"], "where": "model", "owner": "subsystemLead",
-          "derivedFrom": ["SystemRequirement"], "basisFrom": "system", "done": { "check": "twoSources", "zh": "每條同時追溯到系統需求與一個系統設計產出，且有驗證方法" } }
+        { "id": "subsystemMops", "zh": "次系統的性能量度（MOP）", "produces": [], "where": "model", "owner": "subsystemLead",
+          "done": { "check": "mopsTraceToMoe:Subsystem", "zh": "次系統層每個 MOP 都追到 MOE（直接或經過系統層 MOP）" } },
+        { "id": "subsystemReqs", "zh": "次系統需求", "produces": ["SubsystemRequirement"], "where": "model", "owner": "subsystemLead",
+          "derivedFrom": ["SystemRequirement"], "basisFrom": "system", "done": { "check": "twoSources", "zh": "每條同時追溯到系統需求與一個系統設計產出，且有驗證方法" } },
+        { "id": "subsystemReqMops", "zh": "次系統需求指到所量的 MOP", "produces": [], "where": "model", "owner": "subsystemLead",
+          "done": { "check": "reqMeasuresMop:SubsystemRequirement", "zh": "有數值條件的次系統需求都用細化指到它所量的 MOP" } }
       ],
       "loopSteps": ["proposal", "tradeStudy", "fmea", "resolved", "cad", "calc", "meets", "outputs"],
       "loopOwner": "subsystemLead",
       "extraMeets": { "check": "noInterfaceConflict", "zh": "本次系統所有介面無衝突" },
       "outputsZh": "細化到元件層級的架構、元件需求、介面細化（兩端同意）",
       "after": [
-        { "id": "componentReqs", "zh": "元件需求", "produces": ["Component", "ComponentRequirement", "MOP"], "where": "model", "owner": "subsystemLead",
+        { "id": "componentMops", "zh": "元件的性能量度（MOP）", "produces": [], "where": "model", "owner": "subsystemLead",
+          "done": { "check": "mopsTraceToMoe:Component", "zh": "元件層每個 MOP 都追到 MOE（經過次系統或系統層 MOP）" } },
+        { "id": "componentReqs", "zh": "元件需求", "produces": ["Component", "ComponentRequirement"], "where": "model", "owner": "subsystemLead",
           "derivedFrom": ["SubsystemRequirement"], "basisFrom": "subsystem", "done": { "check": "twoSources", "zh": "每條同時追溯到次系統需求與一個次系統設計產出" } },
+        { "id": "componentReqMops", "zh": "元件需求指到所量的 MOP", "produces": [], "where": "model", "owner": "subsystemLead",
+          "done": { "check": "reqMeasuresMop:ComponentRequirement", "zh": "有數值條件的元件需求都用細化指到它所量的 MOP" } },
         { "id": "interfaceAgreed", "zh": "介面細化（兩端同意）", "produces": ["Interface"], "metadata": ["interfaceStatus"], "where": "model", "owner": "chiefEngineer", "done": { "check": "interfacesAgreed", "zh": "每個介面兩端都同意" } }
       ],
       "gate": "pdr", "onGateFail": "proposal" },
@@ -186,7 +201,7 @@
   "crossCutting": [
     { "id": "verificationWithReq", "zh": "驗證方法隨需求寫", "check": "requirementHasMethod", "from": "mdr" },
     { "id": "riskRegister", "zh": "風險登錄（非技術風險，可能性 × 後果 1～5）", "produces": ["Risk"] },
-    { "id": "tpm", "zh": "TPM 追蹤：每個節點更新估計值", "check": "tpmUpdatedPerGate" },
+    { "id": "tpm", "zh": "TPM 追蹤：從 MOP 挑出重點標 TPM，每個審查節點更新目前值；門檻與餘裕從細化這個 MOP 的需求算", "check": "tpmUpdatedPerGate" },
     { "id": "changeControl", "zh": "變更控制：節點核可後改需求或介面要走審查，介面兩端都同意", "mechanism": "pr" },
     { "id": "conflicts", "zh": "互卡往上交", "detect": ["interfaceMismatch", "budgetOverrun"], "resolver": "chiefEngineer", "record": "DesignDecision",
       "blocks": "meets", "note": "衝突不存成元素，由 constraint 算出" }

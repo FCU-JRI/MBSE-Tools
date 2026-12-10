@@ -202,7 +202,8 @@ export interface VerdictInput {
   bindings: { output: string; element: string; attribute: string }[];
   simAt: { engine: string; at: string } | null;
 }
-const TERM = /^([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*(>=|<=|==|>|<)\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s*(?:\[[^\]]+\]|\['[^']+'\])?)\s*$/;
+// 屬性可以是中文名稱的性能量度（MOP），寫成 s.'觸水下降率'
+const TERM = /^([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*|'(?:[^'\\]|\\.)*')\s*(>=|<=|==|>|<)\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\s*(?:\[[^\]]+\]|\['[^']+'\])?)\s*$/;
 
 /** 門檻求值：先帶共用庫（有 km、kPa 這類前綴單位），專案沒有共用庫時退回只用標準單位。 */
 async function evalThreshold(sources: readonly Source[], text: string): Promise<Val> {
@@ -230,7 +231,8 @@ export async function buildVerdicts(sources: readonly Source[], inp: VerdictInpu
     for (const part of cond.expr.split(/\s+and\s+/)) {
       const m = TERM.exec(part.trim());
       if (!m) { row.note ||= "條件寫法較複雜，只顯示判定結果"; continue; }
-      const [, , attribute, op, thText] = m;
+      const [, , rawAttr, op, thText] = m;
+      const attribute = rawAttr.replace(/^'(.*)'$/s, "$1").replace(/\\'/g, "'");
       const term: VerdictTerm = { attribute, op, threshold: thText.replace(/\s+/g, " ").trim(), value: null, unit: "", margin: null };
       const got = typeof vals === "object" ? vals[attribute] : undefined;
       if (got && "unit" in got) {
