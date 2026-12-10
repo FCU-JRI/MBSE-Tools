@@ -123,7 +123,7 @@ export function MeasuresField({ view, el, busy, call, setSel }: { view: View; el
     <div className="field" data-measures={el.id}>
       <span className="label">所量的性能量度（MOP）</span>
       {mine.map((m) => <Rel key={m.id} el={el} other={m as Element} kind="out" view={view} busy={busy} call={call} setSel={setSel}
-        extra={termFor(el.cond, m.name) ? null : <span className="tag warn" title="數值條件沒有直接用到這個屬性">條件沒用到</span>} />)}
+        extra={!el.constrained || termFor(el.cond, m.name) ? null : <span className="tag warn" title="數值條件沒有直接用到這個屬性">條件沒用到</span>} />)}
       {!mine.length && <span className="caption">{el.constrained ? "有數值條件，但還沒指到它所量的 MOP（框架檢查會擋）。" : "需求寫的是某個 MOP 的門檻：選它量的是哪個 MOP。"}</span>}
       <div className="row" style={{ gap: 6, marginTop: 4 }}>
         <select className="input" style={{ flex: 1 }} value={pick} onChange={(e) => setPick(e.target.value)} aria-label="所量的性能量度">
