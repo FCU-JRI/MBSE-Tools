@@ -21,6 +21,8 @@ export interface FwEval {
   approval: { ok: boolean; detail: string };
   /** 每條風險由哪些迴圈算到；空陣列＝沒有迴圈算到 */
   riskLoops: Record<string, { layer: string; layerZh: string; id: string | null; name: string }[]>;
+  /** MOE、MOP、需求、TPM 的提醒（只提醒、不擋） */
+  mopNotes?: { id: string | null; name: string; kind: string; text: string }[];
 }
 export const fwOf = (v: View) => (v as View & { framework?: FwEval | null }).framework ?? null;
 
@@ -72,6 +74,16 @@ export function FrameworkView(p: Props) {
           <div className="section-head"><h2 className="section-title">兩個來源不齊</h2><span className="label">{fw.twoSources.length}</span></div>
           <ul className="guide-missing">{fw.twoSources.map((t) => (
             <li key={t.id}><span className="body">{t.name}：{t.text}</span><button className="tbtn" onClick={() => p.onOpen(t.id)}>開啟</button></li>
+          ))}</ul>
+        </div>
+      )}
+
+      {(fw.mopNotes ?? []).length > 0 && (
+        <div className="section" data-fw="mopnotes">
+          <div className="section-head"><h2 className="section-title">性能量度提醒</h2><span className="label">{fw.mopNotes!.length}</span></div>
+          <p className="caption">只提醒、不擋。MOE 是成功判準，MOP 是可以量的特性，需求寫 MOP 的門檻，TPM 是從 MOP 挑出的重點項目。</p>
+          <ul className="guide-missing">{fw.mopNotes!.map((t, i) => (
+            <li key={`${t.kind}-${t.id ?? i}`}><span className="body">{t.text}</span>{t.id && <button className="tbtn" onClick={() => p.onOpen(t.id!)}>開啟</button>}</li>
           ))}</ul>
         </div>
       )}

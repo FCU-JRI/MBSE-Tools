@@ -541,7 +541,7 @@
   },
   {
    "id": "FW-10",
-   "zh": "TPM 每節點更新與趨勢",
+   "zh": "TPM 每節點更新與趨勢（TPM 是 MOP 上的標記）",
    "area": "框架",
    "where": "首頁＋表格",
    "api": "",
@@ -554,7 +554,24 @@
    "sources": "白板 貫穿全程；METHOD",
    "framework": "crossCutting.tpm",
    "verify": "每個節點記一次估計值並畫趨勢",
-   "note": "WP-A：@TpmTrend 可存各節點的值，右欄可填（MOD-35）；F 包：表格頁「TPM 追蹤」畫趨勢線與餘裕（TAB-17）。自動檢查 tpmUpdatedPerGate（每個節點都有更新）還沒做"
+   "note": "WP-A：@TpmTrend 可存各節點的值，右欄可填（MOD-35）；F 包：表格頁「TPM 追蹤」畫趨勢線與餘裕（TAB-17）。2026-12-10：TPM 改成 MOP 上的 #tpm，門檻與餘裕取自細化這個 MOP 的需求（web/src/mop.ts），舊格式 #tpm 照樣讀取；自動檢查 tpmUpdatedPerGate（每個節點都有更新）還沒做"
+  },
+  {
+   "id": "FW-11",
+   "zh": "MOE、MOP、需求的提醒（只提醒、不擋）：MOE 沒有或只有一個 MOP、MOP 沒追溯到 MOE、有數值的需求沒指到 MOP、條件沒用到 MOP、舊格式",
+   "area": "框架",
+   "where": "流程頁",
+   "api": "",
+   "reads": [
+    "model",
+    "framework"
+   ],
+   "writes": [],
+   "status": "ok",
+   "sources": "Mars 2026-12-10",
+   "framework": "crossCutting.measures；designLoop.outputs",
+   "verify": "流程頁「性能量度提醒」列出各種情況；不出現在節點檢查，不影響迴圈進度與卡點（Mars 2026-12-10 決定都只提醒）",
+   "note": "server/framework.ts mopNotes"
   },
   {
    "id": "HOME-01",
@@ -1407,7 +1424,7 @@
    "sources": "框架示意（Mars 認可，2026-11-26）",
    "framework": "crossCutting.tpm",
    "verify": "#tpm 屬性可填 SRR、SDR、MDR、PDR、CDR、TRR、FRR 各節點的值",
-   "note": "WP-A：@TpmTrend（atProposal、atMDR、atPDR、atCDR、atTRR、atFRR，Real，跟著審查節點）寫在 TPM 屬性主體內；右欄只顯示專案啟用的節點；趨勢圖留給後續工作包"
+   "note": "WP-A：@TpmTrend（atProposal、atMDR、atPDR、atCDR、atTRR、atFRR，Real，跟著審查節點）寫在 TPM 屬性主體內；右欄只顯示專案啟用的節點；趨勢圖留給後續工作包；2026-12-10：TPM 是 MOP 上的標記，值在 MOP 自己的右欄填"
   },
   {
    "id": "MOD-36",
@@ -1511,6 +1528,45 @@
    "framework": "",
    "verify": "設計示意只列兩種提交（Mars 2026-11-27）：寫入本層定義或組成零件的 CAD 版本（@CadLink），或修改說明以「設計：」開頭且改到本層；最近 5 版，標出改到的零件，有 @CadLink 時附連結或縮圖；都沒有時退回方塊配置圖。計算框：質量預算與需求判定來自計算引擎，殘餘風險門檻讀專案設定",
    "note": "E 包：server/iterations.ts（git log -p，以 part def 為 hunk 標頭比對改到的零件，不逐版解析）＋ GET /iterations；計算框讀 /calc/budget（ANA-11）、/calc/verdicts（ANA-09）；FMEA 門檻讀 PRJ-05。加權總分、L×C、TPM 餘裕仍是模型值的四則運算"
+  },
+  {
+   "id": "MOD-42",
+   "zh": "性能量度（MOP）：新增、往上追到 MOE、量它的需求、標成 TPM",
+   "area": "模型",
+   "where": "模型頁右欄、工具列、左欄「性能量度」",
+   "api": "/projects/:id/mops、/projects/:id/mops/tpm、/projects/:id/relations",
+   "reads": [
+    "model",
+    "framework"
+   ],
+   "writes": [
+    "model",
+    "git"
+   ],
+   "status": "ok",
+   "sources": "Mars 2026-12-10（NASA SP-2016-6105 Rev2 §4.1.1.2.6、§4.2.1.2.5）",
+   "framework": "designLoop.outputs；elementTypes.MOP",
+   "verify": "在系統、次系統或元件上新增 #mop 屬性（不寫應與門檻）；右欄看得到追到的 MOE、量它的需求、TPM 與各節點的值；需求右欄可以選它所量的 MOP",
+   "note": "web/src/MopPanels.tsx、server/routes/mops.ts；MOP 屬性不加短名稱（解析器取不到用名稱重定義的值）"
+  },
+  {
+   "id": "MOD-43",
+   "zh": "性能量度舊格式轉換：預覽逐條新舊對照、待指定、套用、復原",
+   "area": "模型",
+   "where": "模型頁左欄「性能量度」",
+   "api": "/projects/:id/mops/convert/preview、/projects/:id/mops/convert",
+   "reads": [
+    "model"
+   ],
+   "writes": [
+    "model",
+    "git"
+   ],
+   "status": "ok",
+   "sources": "Mars 2026-12-10",
+   "framework": "elementTypes.MOP",
+   "verify": "舊 MOP（寫成需求）與 #tpm 屬性列出新舊對照；判斷不出來的列為待指定；勾選後一次提交，按復原整個回去；不會自動轉換",
+   "note": "server/mopconvert.ts、web/src/pages/model/MopConvert.tsx"
   },
   {
    "id": "TAB-01",
@@ -1789,7 +1845,7 @@
    "sources": "框架示意（Mars 認可，2026-11-26）",
    "framework": "crossCutting.tpm",
    "verify": "欄只列專案啟用的節點；超過門檻的點標紅",
-   "note": "F 包：Records.tsx TpmTrack；值在模型頁右欄填（MOD-35）"
+   "note": "F 包：Records.tsx TpmTrack；值在 MOP 的右欄填（MOD-35）。2026-12-10：門檻與門檻來源取自細化 MOP 的需求；舊格式（#tpm 不是 MOP）標「舊格式」"
   },
   {
    "id": "TAB-18",

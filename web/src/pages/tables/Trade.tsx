@@ -8,10 +8,13 @@ import type { Element, View } from "../../api.ts";
 import { label } from "../../model.ts";
 import type { Props } from "../../Deliverables.tsx";
 import "./wp5a.css";
+import { criterionKey, isMop } from "../../mop.ts";
 
 const REQ = /Requirement$|^MOP$/;
 const LINKS = ["satisfy", "trace", "refine", "derive"];
-const key = (r: Element) => `score_${(r.shortName ?? r.name).replace(/\W/g, "_")}`;
+// 準則可以是需求，也可以是性能量度（MOP）：MOP 是量測，不是需求（Mars 2026-12-10），表上另外標出
+const key = (r: Element) => criterionKey(r) ?? `score_${r.name.replace(/\W/g, "_")}`;
+const isCriterion = (e: Element | undefined) => !!e && !e.shared && ((REQ.test(e.category ?? "") && e.kind === "RequirementUsage") || isMop(e));
 const adjKey = (r: Element) => key(r).replace(/^score_/, "adjusted_");
 /** 評分標準：1／3／5 分各代表什麼 */
 export const scaleText = (r: Element) => ["1", "3", "5"].filter((k) => r.attrs[`scale${k}`]).map((k) => `${k}＝${r.attrs[`scale${k}`]}`).join("；");
@@ -42,12 +45,13 @@ export function Trade({ view, selectedId, onSelect, onChanged, readOnly }: Props
   const alts = a.elements.filter((e) => e.category === "DesignAlternative" && e.kind === "PartDefinition");
   const decisions = a.elements.filter((e) => e.category === "DesignDecision");
   const byId = new Map(a.elements.map((e) => [e.id, e]));
-  const allReqs = a.elements.filter((e) => REQ.test(e.category ?? "") && e.kind === "RequirementUsage" && !e.shared);
+  const allReqs = a.elements.filter(isCriterion);
+  const mopTag = (r: Element) => (isMop(r) ? <span className="tag" title="性能量度是量測，不是需求">量測 MOP</span> : null);
   const pick = (id: string, e: Element) => <button type="button" className="tbtn ref" aria-current={selectedId === e.id} onClick={() => onSelect(e.id)}>{id}</button>;
 
   return (
     <div className="trade">
-      <p className="body muted">每個設計方案一張表：欄是候選（variant），列是準則（連到方案的需求）。準則的權重和各候選的分數直接在表上填，離開欄位或按 Enter 就存，清空就刪除。選定看有沒有設計決策以 #trace 連到候選，同方案其餘候選為否決；沒有決策的標「待決」。</p>
+      <p className="body muted">每個設計方案一張表：欄是候選（variant），列是準則（連到方案的需求；也可以是性能量度 MOP，標「量測」，它不是需求）。準則的權重和各候選的分數直接在表上填，離開欄位或按 Enter 就存，清空就刪除。選定看有沒有設計決策以 #trace 連到候選，同方案其餘候選為否決；沒有決策的標「待決」。</p>
       <details style={{ marginBottom: 12 }}>
         <summary>怎麼填、存在哪裡</summary>
         <p className="caption">① 在方案底下「加準則」選一條需求（可同時填權重）。② 在格子裡填各候選對這條準則的分數（越高越好，數字不限範圍）。③ 加權總分＝Σ（權重 × 分數），沒填權重當 1，沒填分數當 0。④ 選定不在這裡填：新增設計決策並以 #trace 連到候選。</p>
@@ -62,7 +66,7 @@ export function Trade({ view, selectedId, onSelect, onChanged, readOnly }: Props
         const chosenBy = (v: Element) => decisions.filter((d) => a.relations.some((r) => r.kind === "trace" && ((r.from === d.id && r.to === v.id) || (r.to === d.id && r.from === v.id))));
         const picked = variants.filter((v) => chosenBy(v).length > 0);
         const state = (v: Element) => (chosenBy(v).length ? "選定" : picked.length ? "否決" : "待決");
-        const criteria = [...new Map(a.relations.filter((r) => LINKS.includes(r.kind)).flatMap((r) => [[r.from, r.to], [r.to, r.from]] as [string, string][]).filter(([x, y]) => ids.has(x) && REQ.test(byId.get(y)?.category ?? "")).map(([, y]) => [y, byId.get(y) as Element])).values()];
+        const criteria = [...new Map(a.relations.filter((r) => LINKS.includes(r.kind)).flatMap((r) => [[r.from, r.to], [r.to, r.from]] as [string, string][]).filter(([x, y]) => ids.has(x) && isCriterion(byId.get(y))).map(([, y]) => [y, byId.get(y) as Element])).values()];
         const w = (r: Element) => numOf(r.attrs.weight) ?? 1;
         const total = (v: Element) => criteria.reduce((sum, r) => sum + w(r) * (numOf(v.attrs[key(r)]) ?? 0), 0);
         const totals = variants.map(total);
@@ -72,7 +76,7 @@ export function Trade({ view, selectedId, onSelect, onChanged, readOnly }: Props
         const adjTotals = variants.map(adjTotal);
         const adjBest = Math.max(...adjTotals);
         const best = Math.max(...totals);
-        const addable = allReqs.filter((r) => r.shortName && !criteria.some((c) => c.id === r.id));
+        const addable = allReqs.filter((r) => criterionKey(r) && !criteria.some((c) => c.id === r.id));
         const draft = add[alt.id] ?? { req: "", weight: "" };
         return (
           <section key={alt.id} className="section">
@@ -82,16 +86,16 @@ export function Trade({ view, selectedId, onSelect, onChanged, readOnly }: Props
             {variants.length === 0 ? <p className="body">這個方案還沒有候選。到模型頁右欄「候選方案」新增。</p> : (
               <table className="n2">
                 <thead>
-                  <tr><th>準則（需求）</th><th>權重</th>{variants.map((v) => <th key={v.id}>{pick(label(v), v)}<div className={`tag ${state(v) === "選定" ? "done" : state(v) === "否決" ? "danger" : ""}`}>{state(v)}</div>{state(v) === "否決" && v.attrs.rejectWhy && <div className="caption trade-reject">否決原因：{v.attrs.rejectWhy}</div>}</th>)}<th /></tr>
+                  <tr><th>準則（需求或量測）</th><th>權重</th>{variants.map((v) => <th key={v.id}>{pick(label(v), v)}<div className={`tag ${state(v) === "選定" ? "done" : state(v) === "否決" ? "danger" : ""}`}>{state(v)}</div>{state(v) === "否決" && v.attrs.rejectWhy && <div className="caption trade-reject">否決原因：{v.attrs.rejectWhy}</div>}</th>)}<th /></tr>
                 </thead>
                 <tbody>
                   {criteria.map((r) => (
                     <tr key={r.id}>
-                      <td>{pick(label(r), r)}{scaleText(r) && <div className="caption trade-scale">評分標準：{scaleText(r)}</div>}</td>
+                      <td>{pick(isMop(r) ? `${byId.get(r.owner ?? "")?.name ?? ""}．${r.name}` : label(r), r)} {mopTag(r)}{scaleText(r) && <div className="caption trade-scale">評分標準：{scaleText(r)}</div>}</td>
                       <td><Num value={r.attrs.weight ?? ""} label={`${label(r)} 的權重`} disabled={off} onSave={(v) => send("weight", { requirement: r.id, weight: v })} />{r.attrs.weight === undefined && <span className="faint">（1）</span>}</td>
                       {variants.map((v) => <td key={v.id}>
-                        <Num value={v.attrs[key(r)] ?? ""} label={`${label(v)} 對 ${label(r)} 的分數`} disabled={off || !r.shortName} onSave={(x) => send("score", { variant: v.id, requirement: r.id, score: x })} />
-                        <div className="trade-adj"><span className="caption">調整</span><Num value={v.attrs[adjKey(r)] ?? ""} label={`${label(v)} 對 ${label(r)} 的調整後分數`} disabled={off || !r.shortName} onSave={(x) => send("adjusted", { variant: v.id, requirement: r.id, score: x })} /></div>
+                        <Num value={v.attrs[key(r)] ?? ""} label={`${label(v)} 對 ${label(r)} 的分數`} disabled={off || !criterionKey(r)} onSave={(x) => send("score", { variant: v.id, requirement: r.id, score: x })} />
+                        <div className="trade-adj"><span className="caption">調整</span><Num value={v.attrs[adjKey(r)] ?? ""} label={`${label(v)} 對 ${label(r)} 的調整後分數`} disabled={off || !criterionKey(r)} onSave={(x) => send("adjusted", { variant: v.id, requirement: r.id, score: x })} /></div>
                       </td>)}
                       <td><button type="button" className="tbtn" disabled={off} title="拿掉這條準則，連同權重與各候選的分數" onClick={() => send("criterion/delete", { alt: alt.id, requirement: r.id })}>刪準則</button></td>
                     </tr>
@@ -106,8 +110,9 @@ export function Trade({ view, selectedId, onSelect, onChanged, readOnly }: Props
             {!readOnly && (
               <div className="row" style={{ marginTop: 8, alignItems: "center", gap: 8 }}>
                 <select className="input" aria-label={`${alt.name} 加準則：需求`} value={draft.req} disabled={off} onChange={(e) => setAdd({ ...add, [alt.id]: { ...draft, req: e.target.value } })}>
-                  <option value="">加準則：選一條需求…</option>
-                  {addable.map((r) => <option key={r.id} value={r.id}>{label(r)}</option>)}
+                  <option value="">加準則：選一條需求或性能量度…</option>
+                  <optgroup label="需求">{addable.filter((r) => !isMop(r)).map((r) => <option key={r.id} value={r.id}>{label(r)}</option>)}</optgroup>
+                  {addable.some(isMop) && <optgroup label="性能量度（量測，不是需求）">{addable.filter(isMop).map((r) => <option key={r.id} value={r.id}>{byId.get(r.owner ?? "")?.name ?? ""}．{r.name}</option>)}</optgroup>}
                 </select>
                 <input className="input" aria-label={`${alt.name} 加準則：權重`} placeholder="權重（選填）" style={{ width: "7rem" }} value={draft.weight} disabled={off} onChange={(e) => setAdd({ ...add, [alt.id]: { ...draft, weight: e.target.value } })} />
                 <button type="button" className="tbtn primary" disabled={off || !draft.req} onClick={async () => { await send("criterion", { alt: alt.id, requirement: draft.req, weight: draft.weight }); setAdd({ ...add, [alt.id]: { req: "", weight: "" } }); }}>加準則</button>

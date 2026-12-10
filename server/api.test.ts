@@ -487,7 +487,8 @@ test("衍生、細化、驗證方法用 SysML v2 標準庫的寫法；舊寫法�
   const count = (view: any, kind: string) => view.analysis.relations.filter((r: any) => r.kind === kind).length;
   const el = (view: any, name: string) => view.analysis.elements.find((e: any) => e.name === name);
   const fresh = (await call(M)).data;
-  assert.deepEqual([count(fresh, "derive"), count(fresh, "refine"), count(fresh, "trace")], [4, 1, 2]);
+  // 範本：細化＝MOE 細化目的 1 條＋需求細化 MOP 2 條；追溯多了 MOP 往上 3 條（Mars 2026-12-10）
+  assert.deepEqual([count(fresh, "derive"), count(fresh, "refine"), count(fresh, "trace")], [4, 3, 5]);
   assert.equal(el(fresh, "飛行測試遠地點量測").attrs.kind, "VerificationMethodKind::test");
 
   // 把模型改回舊寫法並提交，模擬升級前就存在的專案
@@ -504,7 +505,7 @@ test("衍生、細化、驗證方法用 SysML v2 標準庫的寫法；舊寫法�
   // 開啟就能解析，關係一條不少；檔案已經是標準寫法
   let r = await call(M);
   assert.equal(r.data.analysis.ok, true, JSON.stringify(r.data.analysis.diagnostics).slice(0, 300));
-  assert.deepEqual([count(r.data, "derive"), count(r.data, "refine"), count(r.data, "trace")], [4, 1, 2]);
+  assert.deepEqual([count(r.data, "derive"), count(r.data, "refine"), count(r.data, "trace")], [4, 3, 5]);
   assert.equal(el(r.data, "飛行測試遠地點量測").attrs.kind, "VerificationMethodKind::test");
   assert.equal(await fs.readFile(file, "utf8"), standard, "轉換結果和新專案的範本完全相同");
   // 轉換單獨提交成一筆，不和使用者的修改混在一起
@@ -582,7 +583,8 @@ test("利害關係人與參與者用內建的 stakeholder、actor；使用案例
   const dir = path.join(home, "projects", "tv"), file = path.join(dir, "model", "model.sysml");
   const M = `${I}/api/projects/tv`;
   const el = (view: any, name: string) => view.analysis.elements.find((e: any) => e.name === name);
-  const traces = (view: any) => view.analysis.relations.filter((r: any) => r.kind === "trace").map((r: any) => `${view.analysis.elements.find((e: any) => e.id === r.from)?.name}→${view.analysis.elements.find((e: any) => e.id === r.to)?.name}:${r.form ?? "相依"}`).sort();
+  // 只看指向利害關係人的追溯（範本另有 MOP 往上追溯到 MOE 的 3 條，Mars 2026-12-10）
+  const traces = (view: any) => view.analysis.relations.filter((r: any) => r.kind === "trace" && view.analysis.elements.find((e: any) => e.id === r.to)?.category === "Stakeholder").map((r: any) => `${view.analysis.elements.find((e: any) => e.id === r.from)?.name}→${view.analysis.elements.find((e: any) => e.id === r.to)?.name}:${r.form ?? "相依"}`).sort();
   const fresh = (await call(M)).data;
   assert.deepEqual(traces(fresh), ["安全發射與回收→指導老師:stakeholder", "執行發射→指導老師:actor"].sort());
   const standard = await fs.readFile(file, "utf8");
@@ -592,7 +594,7 @@ test("利害關係人與參與者用內建的 stakeholder、actor；使用案例
     .replace("            subject;\n            stakeholder :> Project::Stakeholders::'指導老師';\n        }\n", "        }\n        #trace dependency from '安全發射與回收' to '指導老師';\n")
     .replace("            subject;\n            actor :> Project::Stakeholders::'指導老師';\n        }\n", "        }\n")
     .replace("            doc /* 回收團隊依落點預測與定位訊號尋回火箭。 */\n        }\n", "            doc /* 回收團隊依落點預測與定位訊號尋回火箭。 */\n        }\n        #trace dependency from '執行發射' to Stakeholders::'指導老師';\n");
-  assert.equal((legacy.match(/#trace dependency/g) ?? []).length, 2);
+  assert.equal((legacy.match(/#trace dependency/g) ?? []).length, 5, "改回的 2 條，加上範本 MOP 往上的 3 條");
   assert.ok(!/stakeholder :>|actor :>/.test(legacy));
   await fs.writeFile(file, legacy, "utf8");
   gitIn(dir, "commit", "-qam", "升級前的專案（#trace 相依）");
@@ -644,7 +646,7 @@ test("利害關係人與參與者用內建的 stakeholder、actor；使用案例
   assert.equal(r.status, 200, JSON.stringify(r.data).slice(0, 300));
   assert.equal(r.data.analysis.ok, true);
   assert.deepEqual(traces(r.data), ["分支上的期望→指導老師:stakeholder", "安全發射與回收→指導老師:stakeholder", "執行發射→指導老師:actor", "尋回火箭→競賽主辦方:actor"].sort());
-  assert.ok(!/#trace dependency/.test(await fs.readFile(file, "utf8")));
+  assert.ok(!/#trace dependency from [^;]*指導老師/.test(await fs.readFile(file, "utf8")), "指向利害關係人的 #trace 都改寫了（MOP 往上的追溯本來就該留著）");
 
   // 利害關係人改名：寫在各個主體裡的引用跟著改；刪除利害關係人：指向它的 actor 一併拿掉
   r = await call(`${M}/elements`, "PATCH", { id: teacher.id, name: "社團指導老師" });

@@ -28,11 +28,12 @@ package JRI {
     requirement def Goal;
     /* 目的 Objective */
     requirement def Objective;
-    /* 效能量度 Measure of Effectiveness。successLevel：成功判準三級（最低、完全、額外） */
+    /* 效能量度 Measure of Effectiveness：從任務角度看成不成功，留在任務定義層，是成功判準。successLevel：成功判準三級（最低、完全、額外） */
     requirement def MOE {
         attribute successLevel : String[0..1];
     }
-    /* 性能量度 Measure of Performance */
+    /* 舊格式：以前把性能量度寫成需求（requirement … : MOP）。只為了讓舊專案照樣解析而保留，新模型不要用；
+       到模型頁左欄「性能量度」的「舊格式轉換」改成下面的新寫法。 */
     requirement def MOP;
     /* 任務需求：第 1 層的出口（來源：成功判準與來源文件的硬條件），第 2 層任務剖面的輸入 */
     requirement def MissionRequirement;
@@ -52,6 +53,12 @@ package JRI {
     public import RequirementDerivation::original;
     public import RequirementDerivation::derive;
     public import ModelingMetadata::refinement;
+    /* 性能量度 MOP（Measure of Performance）：從工程角度描述、可以量的性能特性，例如「觸水下降率」。不寫「應」、不寫門檻。
+       用 SysML v2 標準庫 ParametersOfInterestMetadata 的 #mop 標在所屬結構（part def）的屬性上；不要加短名稱 <…>（解析器取不到值）。
+       往上追到效能量度或上一層的 MOP：#trace dependency from MOP to MOE（或上一層 MOP）;
+       需求寫的是 MOP 的門檻：#refinement dependency from 需求 to MOP; 數值條件直接引用這個屬性。
+       用法：part def '回收次系統' :> Subsystem { #mop attribute '觸水下降率' : SpeedValue; } */
+    public import ParametersOfInterestMetadata::MeasureOfPerformance;
     // 一般追溯在標準庫沒有對應的標記，沿用自訂的：
     //   #trace dependency from 下層 to 上層;
     metadata def <trace> TraceLink;
@@ -120,9 +127,9 @@ package JRI {
        variation part def <'ALT-001'> '回收方案' :> DesignAlternative { variant part <'ALT-001-1'> '單段傘'; } */
     part def DesignAlternative;
 
-    /* 方案評分：準則就是連到方案的需求。權重寫在需求上：@TradeWeight { weight = 3.0; }（沒寫當 1）。
-       候選對準則的分數寫在候選上，一個準則一個值，名稱是 score_ 加需求編號（- 換成 _）：
-       variant part <'ALT-001-1'> '單段傘' { attribute score_REQ_SYS_001 : TradeScore = 4.0; } */
+    /* 方案評分：準則就是連到方案的需求，也可以是性能量度（MOP，標成量測，不是需求）。權重寫在需求上：@TradeWeight { weight = 3.0; }（沒寫當 1；MOP 準則固定 1）。
+       候選對準則的分數寫在候選上，一個準則一個值，名稱是 score_ 加需求編號（- 換成 _），MOP 準則是 score_ 加 MOP 名稱：
+       variant part <'ALT-001-1'> '單段傘' { attribute score_REQ_SYS_001 : TradeScore = 4.0; attribute 'score_觸水下降率' : TradeScore = 3.0; } */
     metadata def TradeWeight {
         attribute weight : Real;
     }
@@ -163,14 +170,15 @@ package JRI {
 
     // ───────── 參數支柱 Parametrics ─────────
 
-    /* 技術性能量度：標記在值屬性上 */
+    /* 技術性能量度 TPM：從 MOP 裡挑出的重點項目，標在 MOP 屬性上（#mop #tpm）。門檻與餘裕取自細化這個 MOP 的需求。
+       target、status 是舊寫法（沒有需求門檻時才用）；沒有 #mop 的舊 #tpm 屬性照樣讀得到，可用「舊格式轉換」補上 #mop。 */
     metadata def <tpm> TPM {
         attribute target : String[0..1];
         attribute status : String[0..1];
     }
     /* TPM 在各審查節點的值（單位同所標記的屬性），寫在屬性的主體內。一個審查節點一個欄位（計畫提案、MDR、PDR、CDR、TRR、FRR），
        右欄只顯示專案啟用的節點；沒到的節點不寫。
-       用法：#tpm attribute dryMass : MassValue { @TpmTrend { atProposal = 20.0; atMDR = 19.0; atPDR = 18.5; } } */
+       用法：#mop #tpm attribute dryMass : MassValue { @TpmTrend { atProposal = 20.0; atMDR = 19.0; atPDR = 18.5; } } */
     metadata def TpmTrend {
         attribute atProposal : Real[0..1];
         attribute atMDR : Real[0..1];

@@ -55,6 +55,19 @@
 .cat-table th { text-align: left; font-weight: 500; font-size: 11px; color: var(--ink-faint); border-bottom: var(--stroke-hair) solid var(--line-strong); padding: 4px var(--space-2); }
 .cat-table td { border-bottom: var(--stroke-hair) solid var(--line); padding: 6px var(--space-2); vertical-align: top; cursor: pointer; }
 .cat-table tr:hover td, .cat-table tr[aria-selected="true"] td { background: var(--bg-raised, rgba(127,127,127,0.08)); }
+/* 性能量度舊格式轉換（MOD-43）：逐條新舊對照；差異用前綴 +／− 與刪除線，不靠顏色 */
+.mop-convert-table td { cursor: default; }
+.mop-convert-table td:nth-child(2), .mop-convert-table td:nth-child(3) { min-width: 14rem; }
+.mop-convert-table .field { margin-bottom: var(--space-2); }
+.mop-diff { font-family: Consolas, "Cascadia Mono", "Noto Sans TC", monospace; font-size: 12px; line-height: 18px; white-space: pre-wrap; word-break: break-all; border: var(--stroke-hair) solid var(--line-strong); padding: var(--space-2) var(--space-3); max-height: 24rem; overflow: auto; margin-top: var(--space-3); }
+.mop-diff .add { font-weight: 600; }
+.mop-diff .del { color: var(--ink-faint); text-decoration: line-through; }
+@media (max-width: 767px) {
+  .mop-convert-table, .mop-convert-table tbody, .mop-convert-table tr, .mop-convert-table td { display: block; width: 100%; }
+  .mop-convert-table thead { display: none; }
+  .mop-convert-table tr { border-bottom: var(--stroke-hair) solid var(--line-strong); padding: var(--space-2) 0; }
+  .mop-convert-table td { border: 0; padding: 4px 0; min-width: 0 !important; }
+}
 
 /* 左欄：產品架構樹（列用 .tree-row，這裡只排收合鈕與縮排） */
 .pt { padding-top: var(--space-3); contain: inline-size; } /* 窄螢幕左欄是滿版，長名稱截短，不把整頁撐寬 */

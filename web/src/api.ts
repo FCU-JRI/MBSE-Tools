@@ -6,6 +6,10 @@ export interface Element {
   about?: string[];
   /** 在檔案裡的位置；刪除前的提醒用（removal.ts） */
   loc?: Loc | null;
+  /** 需求有數值條件（自己或所繼承的定義寫了 require constraint） */
+  constrained?: true;
+  /** 需求的數值條件原文（TPM 的門檻與餘裕從這裡讀，web/src/mop.ts） */
+  cond?: string;
 }
 /** form：追溯到利害關係人時用的內建寫法（需求的 stakeholder、使用案例的 actor）；用 #trace 相依的沒有這個欄位 */
 export interface Relation { kind: string; from: string; to: string; line: number | null; form?: "stakeholder" | "actor"; file?: string; loc?: Loc | null; outer?: Loc | null }

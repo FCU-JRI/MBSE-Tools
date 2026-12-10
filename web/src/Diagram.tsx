@@ -527,6 +527,12 @@ function Canvas({ readOnly, view, meta, def, extra, onExtra, selectedId, onSelec
   };
   const newElement = (c: string) => {
     setTool("select"); setPanel(null); setSelNote(null);
+    // 性能量度（MOP）：右欄的新增表單，所屬結構預設是這張圖的系統、次系統或元件
+    if (c === "MOP") {
+      const ctx = view.analysis.elements.find((e) => e.id === def.context && e.kind === "PartDefinition");
+      onNew(c, ctx?.id ?? (layer ? layer.parentFor(c) : null));
+      return;
+    }
     // 介面不是用新增表單建：在系統（或次系統）的右欄「介面」加
     if (meta.categories.find((x) => x.id === c)?.special) {
       const ctx = view.analysis.elements.find((e) => e.id === def.context && e.kind === "PartDefinition");

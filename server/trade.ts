@@ -3,11 +3,13 @@
 import type { Element } from "./extract.ts";
 import { UserError } from "./projects.ts";
 import { insertInside, replaceLoc } from "./edits.ts";
+import { attrRef, criterionKey } from "../web/src/mop.ts";
 
-/** 需求編號轉成屬性名稱：REQ-SYS-001 → score_REQ_SYS_001 */
+/** 需求編號轉成屬性名稱：REQ-SYS-001 → score_REQ_SYS_001；性能量度（MOP）用名稱：score_觸水下降率 */
 export function scoreKey(req: Element): string {
-  if (!req.shortName) throw new UserError("這條需求沒有編號，無法當準則。請先到屬性欄填編號。");
-  return `score_${req.shortName.replace(/\W/g, "_")}`;
+  const k = criterionKey(req);
+  if (!k) throw new UserError("這條需求沒有編號，無法當準則。請先到屬性欄填編號。");
+  return k;
 }
 
 /** 調整分數的屬性名稱：REQ-SYS-001 → adjusted_REQ_SYS_001 */
@@ -38,7 +40,7 @@ export function setScoreText(content: string, variant: Element, req: Element, sc
   const loc = variant.attrLoc[key];
   const s = score.trim();
   if (!s) return loc ? replaceLoc(content, loc, "") : content;
-  const text = `attribute ${key} : TradeScore = ${real(s, "分數")};`;
+  const text = `attribute ${attrRef(key)} : TradeScore = ${real(s, "分數")};`;
   if (loc) return replaceLoc(content, loc, text);
   return insertInside(content, variant, (indent) => `${indent}${text}\n`);
 }

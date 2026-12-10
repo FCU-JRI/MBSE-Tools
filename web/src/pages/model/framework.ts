@@ -43,7 +43,7 @@ export function layerTools(layerId: string): { cats: string[]; links: string[] }
   for (const s of [...(l.steps ?? []), ...(l.before ?? []), ...loop, ...(l.after ?? [])]) {
     if (s.derivedFrom?.length) links.add("derive");
     if (s.basisFrom) links.add("basis");
-    for (const k of CHECK_LINKS[s.done?.check ?? ""] ?? []) links.add(k);
+    for (const k of CHECK_LINKS[(s.done?.check ?? "").split(":")[0]] ?? []) links.add(k);
   }
   return { cats, links: [...links] };
 }

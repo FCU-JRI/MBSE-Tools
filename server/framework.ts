@@ -7,6 +7,8 @@ import type { Analysis } from "./engine.ts";
 import type { Element } from "./extract.ts";
 import { CATEGORIES } from "./metamodel.ts";
 import { verdictLookup, worstRow } from "../web/src/verdict.ts";
+import { isLegacyMop, isLegacyTpm, isMop, mopGraph, termFor } from "../web/src/mop.ts";
+import type { MopGraph } from "../web/src/mop.ts";
 import type { Verdict } from "../web/src/verdict.ts";
 import { buildModel } from "../web/src/pages/model/views.ts";
 import type { Model } from "../web/src/pages/model/views.ts";
@@ -220,6 +222,8 @@ export interface HoldPoint { category: string; zh: string; fromLayer: string; fr
 export interface Approval { ok: boolean; detail: string; source: "branches" }
 /** 缺「為什麼／判定條件」（@DesignRationale）的元素。只是警告：不影響迴圈進度、卡點與節點檢查。 */
 export interface RationaleGap { id: string; name: string; category: string; missing: ("why" | "judge")[]; text: string }
+/** MOE、MOP、需求、TPM 的提醒（Mars 2026-12-10 決定全部只提醒、不擋）：MOE 沒有或只有一個 MOP、MOP 沒追溯到 MOE、有數值的需求沒指到 MOP、條件沒用到 MOP、舊格式要轉換。 */
+export interface MopNote { id: string | null; name: string; kind: "noMop" | "oneMop" | "untraced" | "unmeasured" | "condition" | "legacyMop" | "legacyTpm"; text: string }
 /** 喊卡中的設計決策（releaseStatus = "hold"，Mars 2026-11-27 決定只警告）：下一層照常可寫，但顯示這則警告；不擋迴圈、卡點與節點檢查。 */
 export interface HoldDecision { id: string; name: string; reason: string; text: string }
 /** 算到某條風險的一個迴圈 */
@@ -227,7 +231,7 @@ export interface RiskLoop { layer: string; layerZh: string; id: string | null; n
 export interface FrameworkEval {
   name: string; version: number; settings: FwSettings; layers: LayerResult[];
   twoSources: TwoSourcesIssue[]; holdPoints: HoldPoint[]; approval: Approval; problems: string[];
-  rationaleGaps: RationaleGap[]; holdDecisions: HoldDecision[];
+  rationaleGaps: RationaleGap[]; holdDecisions: HoldDecision[]; mopNotes: MopNote[];
   /** 每條風險由哪些迴圈的「本層 FMEA」算到；空陣列＝沒有迴圈算到（FMEA 表只提醒，不擋進度） */
   riskLoops: Record<string, RiskLoop[]>;
 }
@@ -240,7 +244,7 @@ const LAYER_TAG: Record<string, string> = { mission: "mission", System: "system"
 /** 迴圈層的對象往下一層的類別（功能分配時，分配到更下層也算） */
 const DEEPER: Record<string, string[]> = { System: ["System", "Subsystem", "Component"], Subsystem: ["Subsystem", "Component"], Component: ["Component"] };
 
-type Scope = { layer: Layer; step: Step; object: Element | null; reqs: Element[] };
+type Scope = { layer: Layer; step: Step; object: Element | null; reqs: Element[]; arg?: string };
 type CheckFn = (c: Helpers, s: Scope) => FwIssue[];
 
 interface Helpers {
@@ -256,6 +260,8 @@ interface Helpers {
   risks: Map<string, Element[]>;
   /** 模型頁的歸屬（用到才建） */
   model: () => Model;
+  /** MOE、MOP、需求的連結（用到才建） */
+  mops: () => MopGraph;
 }
 
 function helpers(f: Framework, ctx: FwContext): Helpers {
@@ -266,8 +272,8 @@ function helpers(f: Framework, ctx: FwContext): Helpers {
   const out = (e: Element, kinds: string[], cats?: string[]) => a.relations.filter((r) => r.from === e.id && kinds.includes(r.kind)).map((r) => byId.get(r.to)).filter((x): x is Element => !!x && (!cats || cats.includes(x.category ?? "")));
   const inn = (e: Element, kinds: string[], cats?: string[]) => a.relations.filter((r) => r.to === e.id && kinds.includes(r.kind)).map((r) => byId.get(r.from)).filter((x): x is Element => !!x && (!cats || cats.includes(x.category ?? "")));
   const linked = (e: Element, ids: Set<string>) => a.relations.some((r) => (r.from === e.id && ids.has(r.to)) || (r.to === e.id && ids.has(r.from)));
-  let model: Model | null = null;
-  return { f, risks: new Map(), model: () => (model ??= buildModel({ project: { gates: [] }, analysis: a } as never)), a, ctx, of, byId, name: (e) => (e.shortName ? `${e.shortName} ${e.name}` : e.name), out, inn, linked };
+  let model: Model | null = null, mops: MopGraph | null = null;
+  return { f, risks: new Map(), model: () => (model ??= buildModel({ project: { gates: [] }, analysis: a } as never)), mops: () => (mops ??= mopGraph(a.elements, a.relations)), a, ctx, of, byId, name: (e) => (e.shortName ? `${e.shortName} ${e.name}` : e.name), out, inn, linked };
 }
 
 /** 對象本身＋型別是它的零件（usage）＋放在它裡面的元素：判斷「跟這個對象有關」用。 */
@@ -571,7 +577,7 @@ function runStep(f: Framework, h: Helpers, l: Layer, s: Step, obj: Element | nul
   if (!name) return { ...base, check: null, checkZh: "", done: null, state: "pending", issues: [] };
   if (name === "meetsIsYes") return { ...base, check: name, checkZh: s.done?.zh ?? "", done: true, state: "done", issues: [] }; // 由 runLoop 依前面步驟決定
   const [fn, arg] = name.split(":");
-  const scope: Scope = { layer: l, step: s, object: obj, reqs };
+  const scope: Scope = { layer: l, step: s, object: obj, reqs, arg };
   const impl = fn === "atLeastOne" ? (hh: Helpers) => atLeast(hh, arg) : CHECKS[fn];
   if (!impl) return { ...base, check: name, checkZh: s.done?.zh ?? "", done: null, state: "pending", issues: [{ id: null, text: `待接：工具還沒有實作檢查「${name}」，先人工確認。` }] };
   const issues = impl(h, scope);
@@ -654,7 +660,7 @@ export function evaluateFramework(f: Framework, ctx: FwContext): FrameworkEval {
         : `第 ${from.order} 層「${from.zh}」的設計迴圈還沒全部走到「是否符合需求＝是」${passed.length ? `（${passed.length}／${from.objects.length} 個走完）` : ""}：${blocking.join("；")}。`,
     });
   }
-  return { name: f.name, version: f.version, settings: ctx.settings, layers, twoSources, holdPoints, approval: ctx.approval, problems: [], riskLoops: riskLoopsOf(h), rationaleGaps: rationaleGaps(h), holdDecisions: holdDecisions(h) };
+  return { name: f.name, version: f.version, settings: ctx.settings, layers, twoSources, holdPoints, approval: ctx.approval, problems: [], riskLoops: riskLoopsOf(h), rationaleGaps: rationaleGaps(h), holdDecisions: holdDecisions(h), mopNotes: mopNotes(h) };
 }
 
 /** 元模型類別（server/metamodel.ts 的 CATEGORIES）的元素，缺 why 或 judge 的列出來（只警告）。
@@ -667,6 +673,33 @@ function rationaleGaps(h: Helpers): RationaleGap[] {
     if (missing.length) out.push({ id: e.id, name: h.name(e), category: e.category ?? "", missing: [...missing],
       text: missing.map((m) => (m === "why" ? "缺「為什麼」" : "缺「判定條件」")).join("、") });
   }
+  return out;
+}
+
+/** MOE、MOP、需求、TPM 的提醒（只提醒，不擋迴圈、卡點與節點檢查）。 */
+function mopNotes(h: Helpers): MopNote[] {
+  const g = h.mops(), out: MopNote[] = [];
+  for (const moe of h.of("MOE")) {
+    const n = g.mopsOf(moe).length;
+    if (n === 0) out.push({ id: moe.id, name: h.name(moe), kind: "noMop", text: `${h.name(moe)} 還沒有任何性能量度（MOP）追溯到它。` });
+    if (n === 1) out.push({ id: moe.id, name: h.name(moe), kind: "oneMop", text: `${h.name(moe)} 只有 1 個性能量度（MOP）追溯到它；NASA 建議通常兩個以上。` });
+  }
+  for (const m of h.a.elements.filter((e) => isMop(e) && !e.shared)) {
+    const host = h.byId.get(m.owner ?? ""), label = `${host ? `${host.name}．` : ""}${m.name}`;
+    if (!host || host.kind !== "PartDefinition" || !STRUCT.has(host.category ?? "")) out.push({ id: m.id, name: label, kind: "untraced", text: `性能量度「${label}」沒有掛在系統、次系統或元件上。` });
+    if (!g.moesOf(m).length) out.push({ id: m.id, name: label, kind: "untraced", text: `性能量度「${label}」還沒有追溯到效能量度（MOE）：用「追溯」連到 MOE，或連到上一層的 MOP。` });
+  }
+  for (const r of h.of("SystemRequirement", "SubsystemRequirement", "ComponentRequirement")) if (r.constrained && !g.measured(r).length)
+    out.push({ id: r.id, name: h.name(r), kind: "unmeasured", text: `${h.name(r)} 有數值條件，但還沒有用「細化」指到它所量的性能量度（MOP）。` });
+  for (const r of h.a.elements.filter((e) => e.kind === "RequirementUsage" && !e.shared && e.constrained)) {
+    // 指到的 MOP 有哪個沒出現在數值條件裡：那個 MOP 算不出 TPM 的門檻與餘裕
+    const unused = g.measured(r).filter((m) => !termFor(r.cond, m.name));
+    if (unused.length) out.push({ id: r.id, name: h.name(r), kind: "condition", text: `${h.name(r)} 指到 ${unused.map((m) => `「${m.name}」`).join("、")}，但數值條件沒有直接用到它，算不出它的 TPM 門檻與餘裕。` });
+  }
+  const legacy = h.a.elements.filter((e) => isLegacyMop(e) && !e.shared && e.kind === "RequirementUsage");
+  if (legacy.length) out.push({ id: null, name: "", kind: "legacyMop", text: `有 ${legacy.length} 個性能量度還是舊格式（寫成需求），不算進 MOP 的檢查；到模型頁左欄「性能量度」用「舊格式轉換」改成新寫法。` });
+  const oldTpm = h.a.elements.filter((e) => isLegacyTpm(e) && !e.shared);
+  if (oldTpm.length) out.push({ id: null, name: "", kind: "legacyTpm", text: `有 ${oldTpm.length} 個 TPM 標在不是 MOP 的屬性上（舊格式），照樣列在 TPM 追蹤；轉換時會補上 #mop。` });
   return out;
 }
 

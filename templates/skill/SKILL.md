@@ -24,8 +24,8 @@ description: JRI 的系統工程作業程序。在這個儲存庫裡建立或修
 |---|---|---|---|
 | 1 | 任務定義 | 任務 | 來源文件、利害關係人與期望、使用情境、需要、目標與目的、成功判準（MOE 三級） |
 | 2 | 任務剖面 | 任務 | 階段與模式；產出任務剖面圖與功能清單。有設計迴圈 |
-| 3 | 系統層級 | 系統 | 功能分配到系統、系統需求與 MOP；有設計迴圈；結束接 MDR |
-| 4 | 次系統層級 | 次系統 | 分配到次系統、次系統需求（兩個來源）；有設計迴圈；結束接 PDR |
+| 3 | 系統層級 | 系統 | 功能分配到系統；上一層產出的 MOP 追到 MOE；系統需求（指到所量的 MOP）；有設計迴圈；結束接 MDR |
+| 4 | 次系統層級 | 次系統 | 分配到次系統；系統層產出的 MOP 往上追；次系統需求（兩個來源，指到所量的 MOP）；有設計迴圈；結束接 PDR |
 | 5 | 細部設計 | 元件 | 元件需求、製造設計與規劃；有設計迴圈；介面凍結；結束接 CDR |
 | 6 | 製造、整合與測試 | 次系統 | 採購與加工、QC、組裝整合、驗證規劃 |
 | 7 | 發射與收束 | 任務 | 發射前準備、FRR、任務執行與回收、對照 MOE |
@@ -39,7 +39,33 @@ description: JRI 的系統工程作業程序。在這個儲存庫裡建立或修
 5. CAD 建模（只放連結與版本，`#cad`）
 6. 計算與模擬（`calc`／`constraint`；RocketPy 由工具執行）
 7. 是否符合需求？constraint 與模擬全部 PASS，且組長核准才算「是」；「否」回到方案分析。沒有 `require constraint` 或沒有滿足者的需求是未判定，不算 PASS
-8. 產出設計限制（介面、預算配額、方案選定）→ 才推導下一層需求
+8. 產出設計限制（介面、預算配額、方案選定、性能量度 MOP）→ 才推導下一層需求
+
+**MOE、MOP、需求、TPM 各自不同**（依 NASA SP-2016-6105 Rev2）：
+
+- MOE（效能量度）：任務角度的成功判準，留在第 1 層，`requirement … : MOE`。
+- MOP（性能量度）：每一層設計迴圈的產出，是可以量的特性（例如「觸水下降率」），**不寫「應」、不寫門檻**。寫成所屬結構（`part def`）上的屬性，加 `#mop`，不要加短名稱 `<…>`（解析器會取不到值）。每個 MOP 都要用追溯（`#trace`）往上連到 MOE，可以直接追，也可以經過上一層的 MOP。每個 MOE 至少一個 MOP，通常兩個以上。
+- 需求：寫某個 MOP 的門檻，例如「觸水下降率應小於 12 m/s」。用細化指到它所量的 MOP，數值條件直接引用那個屬性，工具才判得出 PASS／FAIL。
+- TPM：從 MOP 挑出的重點項目，在 MOP 前再加 `#tpm`，各審查節點的值寫在 `@TpmTrend`；門檻與餘裕由工具從細化它的需求算出。
+- 工具對 MOP 的檢查（MOE 有沒有 MOP、MOP 有沒有追溯到 MOE、有數值的需求有沒有指到 MOP）都只提醒、不擋。系統需求的來源要是任務需求、MOE 或目的（MDR 會檢查）。
+- 舊專案若把 MOP 寫成需求（`requirement … : MOP`），或 `#tpm` 標在不是 MOP 的屬性上，不要自己改寫：請使用者到模型頁左欄「性能量度」用「舊格式轉換」，先預覽再套用。
+
+```sysml
+part def '回收次系統' :> Subsystem {
+    #mop #tpm attribute '觸水下降率' : SpeedValue {
+        @TpmTrend { atMDR = 13.5; atPDR = 11.8; }
+    }
+}
+#trace dependency from Structure::'回收次系統'::'觸水下降率' to NGOs::'回收成功';   // MOP 追到 MOE
+requirement <'REQ-SUB-003'> '觸水下降率上限' : SubsystemRequirement {
+    doc /* 回收次系統應使觸水下降率小於 12 m/s。 */
+    subject s : Structure::'回收次系統';
+    require constraint { s.'觸水下降率' <= 12 ['m/s'] }
+}
+#refinement dependency from '觸水下降率上限' to Structure::'回收次系統'::'觸水下降率';   // 需求量這個 MOP
+```
+
+速度單位要寫 `['m/s']`、衝量寫 `['N⋅s']`；寫成 `[m/s]` 解析器判不出結果。
 
 各步由誰負責、各專案的門檻與預算餘裕，讀專案設定與框架檔，不要自己假設。
 
@@ -53,7 +79,7 @@ description: JRI 的系統工程作業程序。在這個儲存庫裡建立或修
 ## 寫法
 
 - 型別用 `lib/JRI.sysml` 的定義。根套件是 `Project`，各類別放在對應的子套件。
-- 每個項目都要有編號 `<'前綴-流水號'>`：STK、EXP、NEED、GOAL、OBJ、MOE、SYS、SUB、CMP、EXT、UC、PH、FN、REQ-SYS、REQ-SUB、REQ-CMP、MOP、RISK、VER、VAL。不重複，也不重編既有編號。
+- 每個項目都要有編號 `<'前綴-流水號'>`：STK、EXP、NEED、GOAL、OBJ、MOE、SYS、SUB、CMP、EXT、UC、PH、FN、REQ-SYS、REQ-SUB、REQ-CMP、RISK、VER、VAL。不重複，也不重編既有編號。性能量度（MOP）是屬性，不加編號，用「所屬結構．名稱」稱呼。
 - 內容用繁體中文寫在 `doc /* ... */`。需求用「應」字，一條只寫一件事，必須能被驗證。
 - 中文名稱用單引號包住。
 
@@ -96,12 +122,12 @@ requirement <'REQ-SYS-001'> '遠地點高度' : SystemRequirement {
 |---|---|---|
 | 為什麼／判定條件 | `@DesignRationale { why = "…"; judge = "…"; }` | 任何項目 |
 | 否決原因 | `@Rejection { rejectWhy = "…"; }` | 被否決的候選（`variant part`）；選定的不寫 |
-| 評分標準 | `@CriterionScale { scale1 = "…"; scale3 = "…"; scale5 = "…"; }` | 當準則的需求 |
+| 評分標準 | `@CriterionScale { scale1 = "…"; scale3 = "…"; scale5 = "…"; }` | 當準則的需求（或當準則的 MOP） |
 | 權重敏感度 | `@TradeSensitivity { sensitivity = "…"; }` | 設計方案（`variation part def`） |
 | 調整後分數 | `attribute adjusted_<需求編號> : TradeScore = 5.0;`（和 `score_<需求編號>` 並列） | 候選 |
 | 回頭修正 | `:>> fixNote = "…";`，再寫 `#fix dependency from 風險 to 被修正的元素;` | 風險（Risk） |
 | 放行／喊卡 | `:>> releaseStatus = "ok";` 或 `"hold"`，喊卡時加 `:>> holdReason = "…";` | 設計決策（DesignDecision） |
-| TPM 各節點的值 | 在 `#tpm` 屬性主體內 `@TpmTrend { atProposal = 22.0; atMDR = 21.0; atPDR = 20.0; }`，欄位是 atProposal、atMDR、atPDR、atCDR、atTRR、atFRR | `#tpm` 屬性 |
+| TPM 各節點的值 | 在 `#mop #tpm` 屬性主體內 `@TpmTrend { atProposal = 22.0; atMDR = 21.0; atPDR = 20.0; }`，欄位是 atProposal、atMDR、atPDR、atCDR、atTRR、atFRR | 標成 TPM 的 MOP |
 
 - 不要用 `@Rationale`（會和標準庫撞名），也沒有 `atSRR`、`atSDR`。
 - 喊卡只是警告：下一層照常可以寫，但會顯示警告，不擋迴圈與卡點。

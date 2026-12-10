@@ -9,6 +9,7 @@ import type { Project } from "./projects.ts";
 import type { Pm } from "./pm.ts";
 import { PRIORITY_ZH } from "./pm.ts";
 import { formulasOf } from "./routes/tables.ts";
+import { measureRows } from "./measures.ts";
 
 const METHOD: Record<string, string> = {
   "VerificationMethodKind::test": "測試 Test",
@@ -53,7 +54,9 @@ export async function exportWorkbook(project: Project, a: Analysis, gates: GateS
 
   const verdictFor = verdictLookup(a.satisfaction);
   const satZh = (e: Element) => ({ holds: "滿足", fails: "不滿足", undecided: "未判定" } as Record<string, string>)[verdictFor(e)] ?? "";
-  const reqs = of("MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement", "MOP");
+  // 性能量度（MOP）不是需求（Mars 2026-12-10），另有「性能量度」工作表
+  const reqs = of("MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement");
+  const ms = measureRows(a, project.gates);
 const src = (e: Element) => { const d = plan.docs.find((x) => x.id === e.attrs.sourceDoc); return e.attrs.sourceDoc ? `${e.attrs.sourceDoc}${d ? " " + d.title : ""}${e.attrs.sourceRef ? " §" + e.attrs.sourceRef : ""}` : ""; };
   sheet("需求矩陣", [["編號", 14], ["層級", 14], ["名稱", 22], ["需求內容", 50], ["出處", 28], ["衍生自", 30], ["滿足者", 22], ["驗證方法", 12], ["驗證事件", 28], ["計算判定", 12]],
     reqs.map((e) => {
@@ -90,15 +93,14 @@ const src = (e: Element) => { const d = plan.docs.find((x) => x.id === e.attrs.s
       return [catZh(e), e.shortName ?? "", e.name, [...new Set(parents)].join("\n"), attrs];
     }));
 
-  // TPM：專案啟用的審查節點各一欄（@TpmTrend），加門檻與餘裕（F 包）
+  sheet("性能量度", ms.mopHead.map((h): [string, number] => [h, h === "名稱" ? 22 : 28]), ms.mops.map((m) => m.cells));
+
+  // TPM：專案啟用的審查節點各一欄（@TpmTrend），加門檻與餘裕（F 包）。門檻取自細化這個 MOP 的需求（Mars 2026-12-10），舊格式退回 @TPM target
   const tpmGates = TPM_GATES.filter(([g]) => project.gates.includes(g));
-  const numOf = (v: string | undefined) => { const m = String(v ?? "").match(/-?\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
-  sheet("TPM", [["編號", 12], ["所屬", 24], ["名稱", 22], ["門檻", 14], ...tpmGates.map(([, , zh]): [string, number] => [zh, 10]), ["餘裕", 10], ["判定", 10], ["為什麼", 36], ["判定條件", 36]],
-    a.elements.filter((e) => e.tags.includes("TPM") && !e.shared).map((e) => {
-      const vals = tpmGates.map(([, f]) => numOf(e.attrs[`at${f}`]));
-      const last = [...vals].reverse().find((v) => v != null) ?? null, thr = numOf(e.attrs.target), ge = /≥|>=/.test(e.attrs.target ?? "");
-      const m = last == null || thr == null ? null : ge ? last - thr : thr - last;
-      return [e.shortName ?? "", byId.get(e.owner ?? "")?.name ?? "", e.name, e.attrs.target ?? "", ...vals.map((v) => v ?? ""), m == null ? "" : +m.toFixed(3), m == null ? "" : m >= 0 ? "符合" : "不符合", e.attrs.why ?? "", e.attrs.judge ?? ""];
+  sheet("TPM", [["編號", 12], ["所屬", 24], ["名稱", 22], ["門檻", 22], ...tpmGates.map(([, , zh]): [string, number] => [zh, 10]), ["餘裕", 10], ["判定", 10], ["格式", 16], ["為什麼", 36], ["判定條件", 36]],
+    ms.tpms.map(({ el: e, info, thr, owner, legacy }) => {
+      const m = info.margin;
+      return [e.shortName ?? "", owner, e.name, thr, ...info.vals.map((v) => v ?? ""), m == null ? "" : +m.toFixed(3), m == null ? "" : m >= 0 ? "符合" : "不符合", legacy ? "舊格式（還不是 MOP）" : "MOP", e.attrs.why ?? "", e.attrs.judge ?? ""];
     }));
 
   sheet("任務階段與功能", [["類別", 12], ["編號", 12], ["名稱", 24], ["上層", 20], ["下一步", 24], ["分配給", 24]],

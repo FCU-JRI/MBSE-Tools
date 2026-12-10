@@ -8,7 +8,8 @@ import type { Col } from "./DataTable.tsx";
 import { VERDICT_TEXT, verdictLookup } from "../../verdict.ts";
 import { VerdictTag } from "../../VerdictTag.tsx";
 
-const REQ = ["MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement", "MOP"];
+// 性能量度（MOP）不是需求（Mars 2026-12-10），不列在驗證矩陣
+const REQ = ["MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement"];
 
 export function VerifyMatrix({ view, selectedId, onSelect }: Props) {
   const a = view.analysis;

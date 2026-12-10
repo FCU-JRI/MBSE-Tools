@@ -4,7 +4,8 @@ import { verdictLookup } from "../web/src/verdict.ts";
 import type { Analysis } from "./engine.ts";
 import type { Element } from "./extract.ts";
 import type { GateStatus } from "./gates.ts";
-import { CATEGORY } from "./metamodel.ts";
+import { CATEGORY, TPM_GATES } from "./metamodel.ts";
+import { measureRows } from "./measures.ts";
 import type { Pm } from "./pm.ts";
 import { PRIORITY_ZH } from "./pm.ts";
 import type { Project } from "./projects.ts";
@@ -58,7 +59,9 @@ export function buildReport(project: Project, a: Analysis, gates: GateStatus[], 
   // 模式與狀態畫在第 2 層的層級圖裡（3.2 的圖），不另外出圖
 
   chapter("4　需求與驗證");
-  const reqs = of("MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement", "MOP");
+  // 性能量度（MOP）不是需求（Mars 2026-12-10），另列 4.3
+  const reqs = of("MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement");
+  const ms = measureRows(a, project.gates);
   add("4.1　需求表", [], { head: ["編號", "層級", "名稱", "需求內容", "衍生自", "滿足者", "計算判定"], rows: reqs.map((e) => [e.shortName ?? "", zh(e), e.name, e.doc, outs(e, "derive", "refine", "trace"), ins(e, "satisfy"), verdict(e)]) }, { svg: (() => { const M = buildModel({ project, analysis: a } as any); const sys = M.views.find((v) => v.layer === 3); return sys ? layerSvg(project, a, sys.k, live) ?? undefined : undefined; })() });
   const rvm: string[][] = [];
   for (const r of reqs) {
@@ -67,8 +70,11 @@ export function buildReport(project: Project, a: Analysis, gates: GateStatus[], 
     for (const v of ev) rvm.push([r.shortName ?? "", r.name, v.shortName ?? "", v.name, METHOD[v.attrs.kind ?? ""] ?? "", v.doc]);
   }
   add("4.2　需求驗證矩陣", [], { head: ["需求編號", "需求", "驗證編號", "驗證事件", "方法", "說明"], rows: rvm });
-  add("4.3　技術性能量度（TPM）", [], { head: ["所屬", "名稱", "型別"], rows: a.elements.filter((e) => e.tags.includes("TPM")).map((e) => [byId.get(e.owner ?? "")?.name ?? "", e.name, e.types.join("、")]) });
-  if (sim.result) add("4.4　飛行模擬結果", [`${sim.result.engine}，執行於 ${sim.result.at.slice(0, 16).replace("T", " ")}，模型版本 ${sim.result.commit}，參數 ${sim.result.inputsHash}。標準大氣、無風。`, ...sim.result.warnings], { head: ["項目", "數值", "單位"], rows: sim.result.outputs.map((o) => [o.zh, String(o.value), o.unit]) });
+  add("4.3　性能量度（MOP）", ["MOP 是可以量的特性，往上追到效能量度；門檻寫在需求裡（需求細化 MOP）。"], { head: ms.mopHead, rows: ms.mops.map((m) => m.cells) });
+  const tg = TPM_GATES.filter(([g]) => project.gates.includes(g));
+  add("4.4　技術性能量度（TPM）", ["TPM 是從 MOP 挑出的重點項目。門檻取自細化這個 MOP 的需求，餘裕＝門檻與最新值的差。"], { head: ["所屬", "名稱", "門檻", ...tg.map(([, , z]) => z), "餘裕", "判定", "格式"],
+    rows: ms.tpms.map((t) => [t.owner, t.el.name, t.thr, ...t.info.vals.map((v) => (v == null ? "" : String(v))), t.info.margin == null ? "" : String(+t.info.margin.toFixed(3)), t.info.margin == null ? "" : t.info.margin >= 0 ? "符合" : "不符合", t.legacy ? "舊格式（還不是 MOP）" : "MOP"]) });
+  if (sim.result) add("4.5　飛行模擬結果", [`${sim.result.engine}，執行於 ${sim.result.at.slice(0, 16).replace("T", " ")}，模型版本 ${sim.result.commit}，參數 ${sim.result.inputsHash}。標準大氣、無風。`, ...sim.result.warnings], { head: ["項目", "數值", "單位"], rows: sim.result.outputs.map((o) => [o.zh, String(o.value), o.unit]) });
 
   chapter("5　風險與安全");
   add("5.1　風險評估", [], { head: ["編號", "名稱", "失效模式", "影響", "原因", "嚴重度", "可能性", "風險值", "緩解措施", "負責人"], rows: of("Risk").map((e) => { const s = Number(e.attrs.severity) || 0, l = Number(e.attrs.likelihood) || 0; return [e.shortName ?? "", e.name, e.attrs.failureMode ?? "", e.attrs.effect ?? "", e.attrs.cause ?? "", String(s || ""), String(l || ""), String(s * l || ""), e.attrs.mitigation ?? "", e.attrs.owner ?? ""]; }) });

@@ -43,7 +43,7 @@ export const CATEGORIES: Category[] = [
   { id: "Objective", zh: "目的", en: "Objective", pillar: "requirements", prefix: "OBJ", pkg: "NGOs", keyword: "requirement",
     help: "把目標變成可以衡量的具體結果。", example: "火箭遠地點高度達到 3000 m。" },
   { id: "MOE", zh: "效能量度", en: "Measure of Effectiveness", pillar: "parametrics", prefix: "MOE", pkg: "NGOs", keyword: "requirement",
-    help: "從任務角度衡量「做得好不好」的指標，對應到某個目的。成功判準分三級：最低、完全、額外。", example: "實際遠地點與目標高度的偏差百分比。",
+    help: "從任務角度看成不成功的成功判準，留在任務定義層，對應到某個目的。成功判準分三級：最低、完全、額外。每個 MOE 至少要有一個性能量度（MOP）追到它，通常兩個以上。", example: "實際遠地點與目標高度的偏差百分比。",
     fields: [{ name: "successLevel", zh: "成功判準等級（最低／完全／額外）", type: "text" }] },
   { id: "MissionRequirement", zh: "任務需求", en: "Mission Requirement", pillar: "requirements", prefix: "REQ-MSN", pkg: "Requirements", keyword: "requirement",
     help: "整個任務「應」達成的事，來自成功判準或來源文件的硬條件。之後的任務剖面、系統需求都從這裡推導。", example: "任務應將酬載送達 3000 m 並完整回收。" },
@@ -53,8 +53,9 @@ export const CATEGORIES: Category[] = [
     help: "由系統層需求分配給某個次系統的需求。", example: "推進次系統應提供不低於 9000 N·s 的總衝量。" },
   { id: "ComponentRequirement", zh: "元件層需求", en: "Component Requirement", pillar: "requirements", prefix: "REQ-CMP", pkg: "Requirements", keyword: "requirement",
     help: "再往下分配到單一元件的需求。", example: "燃燒室應承受 6 MPa 的最大工作壓力。" },
-  { id: "MOP", zh: "性能量度", en: "Measure of Performance", pillar: "parametrics", prefix: "MOP", pkg: "Requirements", keyword: "requirement",
-    help: "從工程角度衡量系統性能的指標，用來支撐效能量度與需求。", example: "引擎總衝量（N·s）。" },
+  { id: "MOP", zh: "性能量度", en: "Measure of Performance", pillar: "parametrics", prefix: "MOP", pkg: "Structure", keyword: "attribute", special: true,
+    help: "從工程角度描述、可以量的性能特性，掛在所屬的系統、次系統或元件上。不寫「應」、不寫門檻；門檻寫在需求裡。每一層的設計迴圈都會產出 MOP，每個 MOP 都要用「追溯」往上連到效能量度（MOE），可以直接連，也可以經過上一層的 MOP。重點項目標成 TPM，在各審查節點記錄目前值。",
+    example: "觸水下降率（m/s）、乾重（kg）" },
   { id: "System", zh: "系統", en: "System", pillar: "structure", prefix: "SYS", pkg: "Structure", keyword: "part def",
     help: "要開發的整體，例如整枚火箭。", example: "火箭" },
   { id: "Subsystem", zh: "次系統", en: "Subsystem", pillar: "structure", prefix: "SUB", pkg: "Structure", keyword: "part def",
@@ -126,7 +127,7 @@ export const CATEGORY = new Map(CATEGORIES.map((c) => [c.id, c]));
 
 export const RELATION_LABELS: Record<string, { zh: string; help: string }> = {
   derive: { zh: "衍生自", help: "這條需求是從哪一條上層需求或目的推導出來的。" },
-  refine: { zh: "細化", help: "這個量度或需求把哪一個上層項目說得更具體。" },
+  refine: { zh: "細化", help: "把哪一個上層項目說得更具體：效能量度細化目的；需求細化它所量的 MOP（需求寫的是那個 MOP 的門檻）。" },
   trace: { zh: "追溯到", help: "一般性的關聯。連到利害關係人時，期望會寫成 stakeholder、使用案例會寫成 actor（SysML v2 內建的寫法）。" },
   basis: { zh: "設計依據", help: "這條需求是根據上一層設計迴圈的哪個產出推出來的：介面、尺寸或質量邊界、預算配額、選定方案或設計決策。下一層需求要同時有「衍生自」與「設計依據」。" },
   satisfy: { zh: "滿足", help: "哪個系統或元件負責做到這條需求。" },
@@ -138,7 +139,7 @@ export const RELATION_LABELS: Record<string, { zh: string; help: string }> = {
 
 /**
  * 說明性標記（library/JRI.sysml）：右欄可編，寫成 @名稱 { 欄位 = 值; }。欄位值會出現在 Element.attrs，位置在 metaLoc[名稱]。
- * for：掛在哪種元素上（any＝任何元素；variant＝設計方案底下的候選；criterion＝需求；alternative＝設計方案；tpm＝有 #tpm 的屬性）。
+ * for：掛在哪種元素上（any＝任何元素；variant＝設計方案底下的候選；criterion＝需求；alternative＝設計方案；tpm＝標成 TPM 的 MOP，以及舊格式只有 #tpm 的屬性）。
  */
 /** TPM 各節點的值：一個設計審查節點一個欄位，id 對應 server/gates.ts 的 GATES（Mars 2026-11-27 決定跟著審查節點走；異常審查、計畫收束不更新估計值）。
  * library/JRI.sysml 的 TpmTrend 要宣告同樣的欄位；專案沒啟用的節點，原始碼裡的值照樣解析、保留。 */

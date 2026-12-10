@@ -22,12 +22,16 @@ export interface Element {
   attrLoc: Record<string, Loc>;
   metaLoc: Record<string, Loc>; // 寫在主體內的標記（@Source 等）的位置
   attrs: Record<string, string>;
-  tags: string[]; // 標記（metadata），例如 TPM
+  tags: string[]; // 標記（metadata），例如 TPM、MeasureOfPerformance
   about: string[]; // 註解（Comment）所說明的元素
   line: number | null;
   endLine: number | null;
   /** 主體裡有沒有寫 subject。stakeholder 與 actor 前面一定要先有 subject */
   hasSubject?: boolean;
+  /** 需求自己或所繼承的定義寫了 require constraint（有數值條件） */
+  constrained?: true;
+  /** 需求的數值條件原文（單行的 require constraint { … }），讀 TPM 門檻用；寫成多行時沒有 */
+  cond?: string;
 }
 
 export interface Relation {
@@ -65,8 +69,10 @@ const LINK_KINDS: Record<string, Relation["kind"]> = {
 };
 // 衍生用標準庫 RequirementDerivation 的連結：連結本身標 #derivation，兩端分別標 #original（母）與 #derive（子）
 const DERIVATION = "DerivationMetadata", ORIGINAL = "OriginalRequirementMetadata", DERIVED = "DerivedRequirementMetadata";
+// 性能量度（MOP）：標準庫 ParametersOfInterestMetadata 的 #mop 標在屬性上，歸為類別 MOP（舊格式寫成 requirement … : MOP 的也歸 MOP，以 kind 區分）
+export const MOP_META = "MeasureOfPerformance";
 // 標準庫標記的短名稱 → 定義名稱。標準庫的定義不在解析器的輸出裡，只能從原始碼上寫的名稱辨認
-const STANDARD: Record<string, string> = { derivation: DERIVATION, original: ORIGINAL, derive: DERIVED, refinement: "Refinement" };
+const STANDARD: Record<string, string> = { derivation: DERIVATION, original: ORIGINAL, derive: DERIVED, refinement: "Refinement", mop: MOP_META };
 const NAME = "(?:[A-Za-z_]\\w*|'(?:[^'\\\\]|\\\\.)*')";
 const TAG_TEXT = new RegExp(`^[#@]\\s*(${NAME}(?:::${NAME})*)`);
 const FEATURE_TEXT = new RegExp(`^(?::>>\\s*)?(${NAME})`);
@@ -222,7 +228,7 @@ export function extract(raw: Raw[], files: Set<string>, shared: Set<string>, tex
     elements.push({
       id,
       kind: e["@type"],
-      category: categoryOf(id),
+      category: e["@type"] === "AttributeUsage" && (tagsOf.get(id) ?? []).includes(MOP_META) ? "MOP" : categoryOf(id),
       name: e.declaredName,
       shortName: e.declaredShortName ?? null,
       qualifiedName: e["sysx:mappingQualifiedName"] ?? e.qualifiedName ?? e.declaredName,
@@ -337,5 +343,6 @@ export function extract(raw: Raw[], files: Set<string>, shared: Set<string>, tex
   const own = new Set(raw.filter((e) => e["@type"] === "RequirementConstraintMembership" && e.kind !== "assumption").map((e) => ref(e.owner)).filter((id): id is string => !!id && !!byId.get(id) && inProject(byId.get(id)!)));
   const inherits = (id: string, seen = new Set<string>()): boolean => own.has(id) || (!seen.has(id) && !!seen.add(id) && (generals.get(id) ?? []).some((g) => inherits(g, seen)));
   const constrained = new Set(elements.filter((e) => /^Requirement/.test(e.kind) && inherits(e.id)).map((e) => e.qualifiedName));
+  for (const e of elements) if (e.kind === "RequirementUsage" && constrained.has(e.qualifiedName)) e.constrained = true;
   return { elements, relations, constrained };
 }

@@ -7,6 +7,7 @@ import * as store from "../projects.ts";
 import { holdPoint } from "../process.ts";
 import * as pm from "../pm.ts";
 import { paramLines, paramWord } from "../modernize.ts";
+import { isMop } from "../../web/src/mop.ts";
 import { readCondition, setConditionText, attrForm, moveBlockText, setCategoryText, setCustomAttrText, setMethodText, setUsageTypeText, setVerifiesText, nextShortName } from "../edits.ts";
 import { commentText, deletePackageText, insertBody, moveIntoPackage, moveOutOfPackage, packageText, setCommentText, deleteElementText, insertInside, insertInto, quote, relationSnippet, removeLocs, renameText, setAttrText, setDocText, setShortNameText, setSourceText, setCadText, setLayerText, setMetaText, snippetFor } from "../edits.ts";
 import { wrap, author, pid, view, editable, rootFile, inFile, isUserPackage } from "./common.ts";
@@ -97,7 +98,7 @@ export function metaApplies(spec: MetaSpec, el: Element, a: An): boolean {
   switch (spec.for) {
     case "any": return true;
     case "variant": return el.kind === "PartUsage" && owner?.category === "DesignAlternative" && owner.kind === "PartDefinition";
-    case "criterion": return el.kind === "RequirementUsage" && /Requirement$|^MOP$/.test(el.category ?? "");
+    case "criterion": return (el.kind === "RequirementUsage" && /Requirement$|^MOP$/.test(el.category ?? "")) || isMop(el);
     case "alternative": return el.category === "DesignAlternative" && el.kind === "PartDefinition";
     case "tpm": return el.tags.includes("TPM");
   }

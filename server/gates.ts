@@ -3,6 +3,16 @@
 import type { Analysis } from "./engine.ts";
 import type { Element } from "./extract.ts";
 import { judgedRequirements, overallVerdict, verdictCounts } from "../web/src/verdict.ts";
+import { isLegacyTpm, isMop, isTpm } from "../web/src/mop.ts";
+import { loadFramework } from "./framework.ts";
+
+/** 系統需求可以接受的來源：讀框架檔第 3 層「系統需求」步驟的 derivedFrom（不含來源文件） */
+let sysSources: string[] | null = null;
+export function sysReqSources(): string[] {
+  if (sysSources) return sysSources;
+  const steps = loadFramework().layers.flatMap((l) => [...(l.before ?? []), ...(l.steps ?? []), ...(l.after ?? [])]);
+  return (sysSources = (steps.find((s) => (s.produces ?? []).includes("SystemRequirement"))?.derivedFrom ?? ["MissionRequirement", "MOE", "Objective"]).filter((x) => x !== "Doc"));
+}
 
 export interface CheckResult {
   id: string;
@@ -91,8 +101,9 @@ export const GATES: GateDef[] = [
       { id: "usecases", label: "定義使用案例", hint: "到「行為」新增使用案例，並追溯到相關的利害關係人。", run: atLeastOne("使用案例", "UseCase") },
       { id: "phases", label: "定義任務階段（執行概念）", hint: "到「行為」分頁新增任務階段並排出先後。", run: atLeastOne("任務階段", "MissionPhase") },
       { id: "sys-req", label: "建立系統層需求", hint: "到「需求」分頁新增系統層需求。", run: atLeastOne("系統層需求", "SystemRequirement") },
-      { id: "sys-req-derive", label: "每條系統層需求都有來源", hint: "建立「衍生自」關係，連到目的或 MOE。",
-        run: every(["SystemRequirement"], (c, e) => c.hasOut(e, "derive", "refine", "trace"), "來源") },
+      { id: "sys-req-derive", label: "每條系統層需求都有來源", hint: "建立「衍生自」關係，連到任務需求、MOE 或目的（和流程頁第 3 層「系統需求」同一組來源）。",
+        // 來源只接受框架檔第 3 層「系統需求」的 derivedFrom（任務需求、MOE、目的），兩邊同一份資料（Mars 2026-12-10 決定收緊）
+        run: every(["SystemRequirement"], (c, e) => c.a.relations.some((r) => r.from === e.id && ["derive", "refine", "trace"].includes(r.kind) && sysReqSources().includes(c.a.elements.find((x) => x.id === r.to)?.category ?? "")), "任務需求、MOE 或目的來源") },
       { id: "risk", label: "初步風險評估", hint: "到模型頁左欄「風險與安全」新增風險。", run: atLeastOne("風險", "Risk") },
       { id: "gantt", label: "任務時程與里程碑（甘特圖）", hint: "到「專案管理」頁建立任務。AEAS 規定所有年度計畫都要有甘特圖。",
         run: (c) => ({ pass: c.tasks > 0, detail: c.tasks > 0 ? `已有 ${c.tasks} 項任務` : "尚未建立任務" }) },
@@ -108,8 +119,12 @@ export const GATES: GateDef[] = [
       { id: "sub-req-derive", label: "每條次系統層需求都有上層需求", hint: "建立「衍生自」關係。",
         run: every(["SubsystemRequirement"], (c, e) => c.hasOut(e, "derive"), "上層需求") },
       { id: "functions", label: "功能分解", hint: "到「行為」分頁新增功能。", run: atLeastOne("功能", "Function") },
-      { id: "tpm", label: "識別技術性能量度（TPM）", hint: "在結構的屬性前加上 #tpm 標記。",
-        run: (c) => { const n = c.a.elements.filter((e) => e.tags.includes("TPM")).length; return { pass: n > 0, detail: n ? `已標記 ${n} 項` : "尚未標記任何 TPM" }; } },
+      { id: "tpm", label: "識別技術性能量度（TPM）", hint: "從性能量度（MOP）挑出重點項目標成 TPM：在 MOP 的右欄勾「標成 TPM」。",
+        // TPM 是 MOP 上的標記（Mars 2026-12-10）。舊格式只有 #tpm、還不是 MOP 的屬性照樣算，轉換後才是 MOP，不讓既有專案退步
+        run: (c) => {
+          const all = c.a.elements.filter((e) => isTpm(e) && !e.shared), mop = all.filter(isMop).length, old = all.filter(isLegacyTpm).length;
+          return { pass: all.length > 0, detail: !all.length ? "尚未標記任何 TPM" : `已標記 ${all.length} 項${old ? `（其中 ${old} 項是舊格式，還不是 MOP，轉換後才有需求門檻）` : mop === all.length ? "，都是 MOP" : ""}` };
+        } },
       { id: "fos", label: "初步安全係數評估", hint: "到模型頁左欄「風險與安全」新增安全係數。", run: atLeastOne("安全係數", "SafetyFactor") },
       { id: "risk-mitigation", label: "每項風險都有緩解措施", hint: "補上風險的緩解措施與負責人。",
         run: attrFilled(["Risk"], ["mitigation"], "緩解措施") },
