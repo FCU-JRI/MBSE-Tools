@@ -184,7 +184,7 @@ export function ModelPage(p: PageProps) {
       </div>
       <div className={`model-main ${source ? "with-source" : ""}`}>
         {listCat
-          ? <CategoryList key={`${listCat.layer}:${listCat.category}`} view={view} meta={meta} spec={listCat} selectedId={selectedId} readOnly={readOnly} onElement={selectElement} onNew={newOf} onClose={() => setListCat(null)} />
+          ? <CategoryList key={`${listCat.layer}:${listCat.category}`} view={view} meta={meta} spec={listCat} selectedId={selectedId} readOnly={readOnly} onElement={selectElement} onNew={newOf} onClose={() => setListCat(null)} onChanged={changed} />
           : !chart ? <div className="ld-scroll"><ElementPage M={M} id={k.slice(2)} onElement={openElement} onView={open} /></div>
           : !def || !ready || !asked ? <p className="body muted ld-wait">載入中</p>
           : <div className="ld-page">

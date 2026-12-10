@@ -36,7 +36,7 @@ export function placing(view: View, M: Model, categories: string[]): Placing {
   const items = a.elements.filter((e) => {
     if (e.shared) return false;
     const u = M.U.get(e.id);
-    if (u) return u.kind !== "tpm"; // TPM 列在 TPM 框裡，在所屬元素的右欄編輯
+    if (u) return u.kind !== "tpm" && u.kind !== "mop"; // MOP、TPM 列在「MOP／TPM」框裡，在所屬元素或 MOP 自己的右欄編輯
     return !!e.category && known.has(e.category) && e.kind !== "ReferenceUsage" && (STRUCTURAL.has(e.category) ? e.kind === "PartDefinition" : /Usage$/.test(e.kind));
   });
   const item = new Set(items.map((e) => e.id));
@@ -123,6 +123,8 @@ export const specRest = (M: Model, P: Placing): Spec => withExtras({ label: "還
 
 /** 新增表單預設的上層：任務剖面的階段、功能、模式，同類別都放在同一個上層裡才跟著放（先後與轉換要在同一個上層才能連）；有好幾個上層就不預設。 */
 export function defaultParent(view: View, k: string, category: string): string | null {
+  // 性能量度（MOP）掛在這張層級圖的系統、次系統或元件上
+  if (category === "MOP" && k.startsWith("p:")) { const id = k.slice(2), d = view.analysis.elements.find((e) => e.id === id && e.kind === "PartDefinition"); return d?.id ?? null; }
   if (k !== "L2" || !["MissionPhase", "Mode", "Function"].includes(category)) return null;
   const a = view.analysis, byId = new Map(a.elements.map((e) => [e.id, e])), kind = category === "Mode" ? "StateUsage" : "ActionUsage";
   const owners = new Set(a.elements.filter((e) => !e.shared && e.category === category && e.kind === kind).map((e) => (byId.get(e.owner ?? "")?.kind === kind ? e.owner! : "")));

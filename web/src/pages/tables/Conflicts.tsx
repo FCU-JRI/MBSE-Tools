@@ -31,7 +31,7 @@ export function Conflicts({ view, selectedId, onSelect, onChanged }: Props) {
     return () => { live = false; };
   }, [id, view.analysis]);
 
-  const allReqs = listOf(view.analysis.elements, "MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement", "MOP");
+  const allReqs = listOf(view.analysis.elements, "MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement"); // MOP 不是需求（Mars 2026-12-10）
   const reqName = (rid: string) => { const r = allReqs.find((x) => x.id === rid); return r ? `${r.shortName ?? ""} ${r.name}`.trim() : rid; };
   const open = (c: Conflict) => { setPick(c); setWhy(""); setReqs(c.suggestions); setErr(""); };
   const decide = async () => {

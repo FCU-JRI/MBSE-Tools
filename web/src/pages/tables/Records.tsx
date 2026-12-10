@@ -2,6 +2,8 @@
 // 都由模型即時算出；CSV 與 Excel 匯出帶出同樣的欄位（server/export.ts）。
 import type { Element } from "../../api.ts";
 import { label, listOf } from "../../model.ts";
+import { isLegacyTpm, mopGraph, tpmInfo as mopTpmInfo, TPM_FIELDS as GATES } from "../../mop.ts";
+import type { MopGraph } from "../../mop.ts";
 import type { Props } from "../../Deliverables.tsx";
 import { DataTable } from "./DataTable.tsx";
 import "./wp5a.css";
@@ -38,16 +40,10 @@ export function Decisions({ view, selectedId, onSelect }: Props) {
   );
 }
 
-/** TPM 各節點欄位（server/metamodel.ts 的 TPM_GATES） */
-const GATES: [string, string, string][] = [["proposal", "atProposal", "提案"], ["mdr", "atMDR", "MDR"], ["pdr", "atPDR", "PDR"], ["cdr", "atCDR", "CDR"], ["trr", "atTRR", "TRR"], ["frr", "atFRR", "FRR"]];
-const num = (s: string | undefined) => { const m = String(s ?? "").match(/-?\d+(\.\d+)?/); return m ? Number(m[0]) : null; };
-export function tpmInfo(e: Element, enabled: string[]) {
-  const gates = GATES.filter(([g]) => enabled.includes(g));
-  const vals = gates.map(([, f]) => num(e.attrs[f]));
-  const t = e.attrs.target ?? "", thr = num(t), dir = /≥|>=/.test(t) ? "ge" : "le";
-  const last = [...vals].reverse().find((v) => v != null) ?? null;
-  const margin = last == null || thr == null ? null : dir === "le" ? thr - last : last - thr;
-  return { gates, vals, thr, dir, last, margin };
+/** TPM 的各節點值、門檻與餘裕：規則在 web/src/mop.ts（門檻取自細化這個 MOP 的需求，舊格式退回 @TPM target） */
+export function tpmInfo(e: Element, enabled: string[], g: MopGraph | null = null) {
+  const i = mopTpmInfo(e, g, enabled);
+  return { gates: i.gates, vals: i.vals, thr: i.thr, dir: i.dir, last: i.last, margin: i.margin, unit: i.unit, req: i.req, source: i.source };
 }
 
 /** 趨勢線：各節點的值連成折線，虛線是門檻；超過門檻的點標紅 */
@@ -69,25 +65,30 @@ function Spark({ vals, thr, dir }: { vals: (number | null)[]; thr: number | null
 export function TpmTrack({ view, selectedId, onSelect }: Props) {
   const a = view.analysis;
   const byId = new Map(a.elements.map((e) => [e.id, e]));
-  const rows = a.elements.filter((e) => e.tags.includes("TPM") && !e.shared);
-  const info = (e: Element) => tpmInfo(e, view.project.gates);
-  const gates = GATES.filter(([g]) => view.project.gates.includes(g));
+  // TPM＝標成 TPM 的性能量度（MOP）；舊格式（#tpm 不是 MOP）照樣列出並標明（Mars 2026-12-10）
+  const rows = a.elements.filter((e) => e.tags.includes("TPM") && e.kind === "AttributeUsage" && !e.shared);
+  const g = mopGraph(a.elements, a.relations);
+  const info = (e: Element) => tpmInfo(e, view.project.gates, g);
+  const gates = GATES.filter(([g0]) => view.project.gates.includes(g0));
   const ok = (e: Element) => { const m = info(e).margin; return m == null ? null : m >= 0; };
+  const thrText = (e: Element) => { const i = info(e); return i.thr == null ? "" : `${i.dir === "ge" ? "≥" : "≤"} ${i.thr}${i.unit ? ` ${i.unit}` : ""}`; };
   const cols: Col<Element>[] = [
     { key: "id", title: "編號", text: (e) => e.shortName ?? "", cls: "id" },
-    { key: "name", title: "TPM", text: (e) => e.name, cls: "long" },
     { key: "owner", title: "所屬", text: (e) => byId.get(e.owner ?? "")?.name ?? "", cls: "long" },
-    { key: "target", title: "門檻", text: (e) => e.attrs.target ?? "" },
-    ...gates.map(([g, f, zh]): Col<Element> => ({ key: g, title: zh, text: (e) => e.attrs[f] ?? "", cls: "id", render: (e) => <>{e.attrs[f] ?? <span className="faint">—</span>}</> })),
+    { key: "name", title: "TPM（MOP）", text: (e) => e.name, cls: "long", render: (e) => <>{e.name}{isLegacyTpm(e) && <span className="tag warn" style={{ marginLeft: 6 }} title="#tpm 標在不是 MOP 的屬性上；到模型頁左欄「性能量度」轉換">舊格式</span>}</> },
+    { key: "target", title: "門檻", text: thrText },
+    { key: "from", title: "門檻來源", text: (e) => { const i = info(e); return i.req ? label(i.req as Element) : i.source === "target" ? "舊寫法 target" : ""; }, cls: "long",
+      render: (e) => { const i = info(e); return i.req ? linkBtn(i.req as Element, onSelect) : i.source === "target" ? <span className="caption">舊寫法 target</span> : <span className="faint">還沒有需求寫門檻</span>; } },
+    ...gates.map(([g0, f, zh]): Col<Element> => ({ key: g0, title: zh, text: (e) => e.attrs[f] ?? "", cls: "id", render: (e) => <>{e.attrs[f] ?? <span className="faint">—</span>}</> })),
     { key: "trend", title: "趨勢", text: (e) => info(e).vals.map((v) => v ?? "").join("→"), render: (e) => { const i = info(e); return <Spark vals={i.vals} thr={i.thr} dir={i.dir} />; } },
     { key: "margin", title: "餘裕", text: (e) => { const m = info(e).margin; return m == null ? "" : String(+m.toFixed(3)); }, cls: "id" },
     { key: "ok", title: "判定", text: (e) => (ok(e) == null ? "" : ok(e) ? "符合" : "不符合"), render: (e) => (ok(e) == null ? <span className="faint">—</span> : ok(e) ? <span className="tag done">符合</span> : <span className="tag danger">不符合</span>) },
   ];
   return (
-    <DataTable fit name="TPM 追蹤" title="TPM 追蹤" book={{ id: view.project.id, ok: a.ok }} rows={rows} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.owner ?? e.id)}
-      hint="每個 #tpm 屬性一列，欄是專案啟用的審查節點；餘裕＝門檻與最新值的差（≤ 的門檻為門檻 − 目前，≥ 為目前 − 門檻）。各節點的值在模型頁右欄填。專案沒啟用的節點不顯示，值仍保留在模型裡。"
-      chips={[{ id: "bad", label: "不符合", test: (e) => ok(e) === false }, { id: "none", label: "還沒有值", test: (e) => info(e).last == null }]}
-      empty="還沒有 TPM：在零件的屬性前加上 #tpm。" />
+    <DataTable fit name="TPM 追蹤" title="TPM 追蹤" book={{ id: view.project.id, ok: a.ok }} rows={rows} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)}
+      hint="TPM 是從性能量度（MOP）挑出的重點項目，一列一個；欄是專案啟用的審查節點。門檻取自細化這個 MOP 的需求，餘裕＝門檻與最新值的差（≤ 的門檻為門檻 − 目前，≥ 為目前 − 門檻）。各節點的值在 MOP 的右欄填。專案沒啟用的節點不顯示，值仍保留在模型裡。"
+      chips={[{ id: "bad", label: "不符合", test: (e) => ok(e) === false }, { id: "none", label: "還沒有值", test: (e) => info(e).last == null }, { id: "nothr", label: "沒有門檻", test: (e) => info(e).thr == null }, { id: "legacy", label: "舊格式", test: isLegacyTpm }]}
+      empty="還沒有 TPM：在性能量度（MOP）的右欄勾「標成 TPM」。" />
   );
 }
 

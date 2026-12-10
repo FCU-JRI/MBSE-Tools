@@ -9,6 +9,8 @@ import { REL_KIND, relationChoices } from "./relations.ts";
 import { interfaceTargets, removalNote } from "./removal.ts";
 import { verdictLookup } from "./verdict.ts";
 import { VerdictTag } from "./VerdictTag.tsx";
+import { isLegacyMop, isLegacyTpm, isMop, mopGraph } from "./mop.ts";
+import { MeasuresField, MopNew, MopPanel } from "./MopPanels.tsx";
 
 export type Selection =
   | { type: "element"; id: string }
@@ -36,11 +38,38 @@ export function Inspector(p: Props) {
     if (el) return <>{el.shared ? <ReadPanel {...p} el={el} /> : <EditPanel key={el.id} {...p} el={el} />}<NewButton {...p} category={el.shared ? null : el.category} /></>;
   }
   const s = p.sel.type === "new" ? p.sel : { category: "SystemRequirement", parentId: null };
+  // 性能量度（MOP）不是一般的新增表單：要選所屬結構、量綱、往上連到哪個 MOE
+  if (s.category === "MOP") return <NewMopPanel key={`MOP:${s.parentId}`} {...p} parentId={s.parentId} />;
   return <NewPanel key={`${s.category}:${s.parentId}`} {...p} category={s.category} parentId={s.parentId} />;
 }
 
+function NewMopPanel({ view, meta, setSel, onChanged, parentId }: Props & { parentId: string | null }) {
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const cat = meta.categories.find((c) => c.id === "MOP");
+  const call: Call = async (fn, done) => {
+    setBusy(true); setMsg(null);
+    try { const v = await fn(); onChanged(v); if (v.selected) setSel({ type: "element", id: v.selected }); else if (done) setMsg({ ok: true, text: done }); return true; }
+    catch (e) { setMsg({ ok: false, text: (e as Error).message }); return false; }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className="section">
+      <div className="section-head"><h2 className="section-title">新增</h2><span className="label">性能量度 MOP</span></div>
+      {cat && <p className="body" style={{ marginBottom: 8 }}>{cat.help}</p>}
+      {cat && <p className="caption" style={{ marginBottom: 16 }}>例：{cat.example}</p>}
+      <MopNew view={view} owner={parentId} busy={busy} call={call} setSel={setSel} />
+      <Msg m={msg} />
+    </div>
+  );
+}
+
 /** 右欄最下方的「新增」（MOD-14）：選到元素時預設新增同一類別，選到線時用上次的類別。 */
-function NewButton({ meta, setSel, category }: Props & { category: string | null }) {
+function NewButton({ meta, setSel, category, view, sel }: Props & { category: string | null }) {
+  if (category === "MOP") {
+    const el = sel.type === "element" ? view.analysis.elements.find((e) => e.id === sel.id) : undefined;
+    return <div className="section inspector-new"><button className="btn" onClick={() => setSel({ type: "new", category: "MOP", parentId: el && isMop(el) ? el.owner : null })}>＋ 新增性能量度</button></div>;
+  }
   const cat = meta.categories.find((c) => c.id === category && !c.special);
   return (
     <div className="section inspector-new">
@@ -273,6 +302,10 @@ function EditPanel({ view, meta, setSel, onChanged, el }: Props & { el: Element 
         <DesignTags view={view} el={el} cat={cat} busy={busy} call={call} />
         <MetaFields view={view} meta={meta} el={el} busy={busy} call={call} />
         <TpmTrends view={view} meta={meta} el={el} busy={busy} call={call} />
+        {(isMop(el) || isLegacyMop(el) || isLegacyTpm(el)) && <MopPanel view={view} el={el} busy={busy} call={call} setSel={setSel}
+          trend={<TpmTrends view={view} meta={meta} el={el} busy={busy} call={call} self />} />}
+        {el.kind === "PartDefinition" && ["System", "Subsystem", "Component"].includes(el.category ?? "") && <MopNew view={view} owner={el.id} busy={busy} call={call} setSel={setSel} fixedOwner />}
+        <MeasuresField view={view} el={el} busy={busy} call={call} setSel={setSel} />
         {/RequirementUsage$/.test(el.kind) && <ConditionField view={view} el={el} busy={busy} call={call} />}
         {cat?.id === "DesignAlternative" && <Variants view={view} el={el} busy={busy} call={call} setSel={setSel} />}
         {el.kind === "PartDefinition" && cat?.keyword === "part def" && <Interfaces view={view} el={el} busy={busy} call={call} setSel={setSel} />}
@@ -491,22 +524,28 @@ function ConditionField({ view, el, busy, call }: { view: View; el: Element; bus
   useEffect(() => {
     api<{ condition: { subjectType: string; expr: string } | null }>(`/projects/${pid}/elements/condition?id=${encodeURIComponent(el.id)}`).then((r) => {
       setCur(r.condition);
-      const m = /^\w+\.(\w+)\s*(>=|<=|==|>|<)\s*(-?[\d.eE]+)\s*(?:\[\s*'?([^'\]]*)'?\s*\])?/.exec(r.condition?.expr ?? "");
+      // 屬性可以是中文名稱的性能量度（MOP），寫成 s.'觸水下降率'
+      const m = /^\w+\.(\w+|'(?:[^'\\]|\\.)*')\s*(>=|<=|==|>|<)\s*(-?[\d.eE]+)\s*(?:\[\s*'?([^'\]]*)'?\s*\])?/.exec(r.condition?.expr ?? "");
       const subj = subjects.find((x) => r.condition && (x.name === r.condition.subjectType.replace(/'/g, "").split("::").pop()));
-      setF({ subject: subj?.id ?? "", attribute: m?.[1] ?? "", op: m?.[2] ?? "<=", value: m?.[3] ?? "", unit: m?.[4] ?? "" });
+      setF({ subject: subj?.id ?? "", attribute: (m?.[1] ?? "").replace(/^'(.*)'$/, "$1"), op: m?.[2] ?? "<=", value: m?.[3] ?? "", unit: m?.[4] ?? "" });
     }).catch(() => setCur(null));
   }, [el.id, view]); // eslint-disable-line react-hooks/exhaustive-deps
   const write = (body: Record<string, unknown>, done: string) => call(() => api(`/projects/${pid}/elements/condition`, "POST", { id: el.id, ...body }), done);
+  // 需求所量的 MOP：一鍵把對象與屬性填成那個 MOP（條件直接引用它，PASS／FAIL 與 TPM 餘裕才算得出來）
+  const measured = mopGraph(view.analysis.elements, view.analysis.relations).measured(el);
   return (
     <div className="field">
       <span className="label">數值條件</span>
+      {measured.length > 0 && <div className="tbtn-row" style={{ paddingLeft: 0 }}>{measured.map((m) => (
+        <button key={m.id} type="button" className="tbtn" disabled={busy} onClick={() => setF({ ...f, subject: m.owner ?? "", attribute: m.name })}>用 MOP：{m.name}</button>
+      ))}</div>}
       {cur ? <span className="caption">目前：{cur.subjectType} 的 {cur.expr}</span> : <span className="caption">還沒有數值條件。預算配額、尺寸邊界都寫在這裡。</span>}
       <select className="input" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} aria-label="條件的對象">
         <option value="">（選對象：系統、次系統或元件）</option>
         {subjects.map((x) => <option key={x.id} value={x.id}>{label(x)}</option>)}
       </select>
       <div className="row" style={{ gap: 6, marginTop: 4 }}>
-        <input className="input" style={{ flex: 2 }} value={f.attribute} onChange={(e) => setF({ ...f, attribute: e.target.value })} placeholder="屬性，例如 mass" aria-label="屬性" spellCheck={false} />
+        <input className="input" style={{ flex: 2 }} value={f.attribute} onChange={(e) => setF({ ...f, attribute: e.target.value })} placeholder="屬性，例如 mass 或 MOP 名稱" aria-label="屬性" spellCheck={false} />
         <select className="input" style={{ flex: 1 }} value={f.op} onChange={(e) => setF({ ...f, op: e.target.value })} aria-label="比較">{OPS.map(([v, zh]) => <option key={v} value={v}>{zh}</option>)}</select>
         <input className="input" style={{ flex: 1.5 }} value={f.value} onChange={(e) => setF({ ...f, value: e.target.value })} placeholder="值" aria-label="值" />
         <input className="input" style={{ flex: 1 }} value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} placeholder="單位" aria-label="單位" spellCheck={false} />
@@ -652,7 +691,7 @@ function metaShown(spec: MetaSpec, el: Element, view: View): boolean {
     case "alternative": return el.category === "DesignAlternative" && el.kind === "PartDefinition";
     case "tpm": return false; // 在所屬元素的「TPM 各節點的值」編
     case "criterion": {
-      if (el.kind !== "RequirementUsage" || !CRITERION.test(el.category ?? "")) return false;
+      if (!((el.kind === "RequirementUsage" && CRITERION.test(el.category ?? "")) || isMop(el))) return false;
       if (has) return true;
       const alt = new Set(els.filter((x) => x.category === "DesignAlternative" || els.find((o) => o.id === x.owner)?.category === "DesignAlternative").map((x) => x.id));
       return view.analysis.relations.some((r) => (r.to === el.id && alt.has(r.from)) || (r.from === el.id && alt.has(r.to)));
@@ -707,10 +746,11 @@ function HoldNotes({ view, el }: { view: View; el: Element }) {
   return <>{shown.map((d) => <p key={d.id} className="msg"><span className="tag warn">喊卡</span><span>{d.text}</span></p>)}</>;
 }
 
-/** 所屬元素上的 TPM（#tpm 屬性）：每個審查節點的值（FW-10）。只顯示專案啟用的節點；沒啟用的節點若原始碼裡有值，照樣保留並列出。 */
-function TpmTrends({ view, meta, el, busy, call }: { view: View; meta: Meta; el: Element; busy: boolean; call: Call }) {
+/** 所屬元素上的 TPM（標成 TPM 的 MOP，或舊格式的 #tpm 屬性）：每個審查節點的值（FW-10）。只顯示專案啟用的節點；沒啟用的節點若原始碼裡有值，照樣保留並列出。
+ * self：選到的就是那個 MOP，只列它自己。 */
+function TpmTrends({ view, meta, el, busy, call, self }: { view: View; meta: Meta; el: Element; busy: boolean; call: Call; self?: boolean }) {
   const all = (meta.meta ?? []).find((s) => s.id === "TpmTrend");
-  const tpms = view.analysis.elements.filter((x) => x.owner === el.id && x.tags.includes("TPM"));
+  const tpms = self ? (el.tags.includes("TPM") ? [el] : []) : view.analysis.elements.filter((x) => x.owner === el.id && x.tags.includes("TPM"));
   if (!all || !tpms.length) return null;
   const on = new Set(view.project.gates);
   const spec = { ...all, fields: all.fields.filter((f) => !f.gate || on.has(f.gate)) };
@@ -718,7 +758,7 @@ function TpmTrends({ view, meta, el, busy, call }: { view: View; meta: Meta; el:
   return <>{tpms.map((t) => {
     const kept = off.filter((f) => (t.attrs[f.name] ?? "").trim());
     return <div key={t.id}>
-      {spec.fields.length > 0 && <MetaForm pid={view.project.id} spec={spec} el={t} busy={busy} call={call} title={`TPM ${t.name} 各節點的值`} />}
+      {spec.fields.length > 0 && <MetaForm pid={view.project.id} spec={spec} el={t} busy={busy} call={call} title={self ? "各節點的值" : `TPM ${t.name} 各節點的值`} />}
       {kept.length > 0 && <p className="caption">專案沒啟用的節點（原始碼裡的值保留）：{kept.map((f) => `${f.zh} ${t.attrs[f.name]}`).join("、")}</p>}
     </div>;
   })}</>;

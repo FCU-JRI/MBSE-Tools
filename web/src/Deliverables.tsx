@@ -14,7 +14,8 @@ import { fwOf } from "./Process.tsx";
 
 const bookOf = (v: View) => ({ id: v.project.id, ok: v.analysis.ok });
 
-const REQ = ["MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement", "MOP"];
+// 性能量度（MOP）不是需求（Mars 2026-12-10），需求表不列；推導鏈另有一欄
+const REQ = ["MissionRequirement", "SystemRequirement", "SubsystemRequirement", "ComponentRequirement"];
 const when = (s: string) => new Date(s).toLocaleDateString("zh-TW");
 
 /** 表格頁與專案管理頁共用的參數。 */
@@ -141,9 +142,10 @@ export function Chain({ view, selectedId, onSelect }: Props) {
   const cols: { zh: string; items: Element[] }[] = [
     { zh: "利害關係人與期望", items: listOf(a.elements, "Stakeholder", "Expectation") },
     { zh: "需要與目標", items: listOf(a.elements, "Need", "Goal") },
-    { zh: "目的與量度", items: listOf(a.elements, "Objective", "MOE") },
+    { zh: "目的與效能量度", items: listOf(a.elements, "Objective", "MOE") },
+    { zh: "性能量度（MOP）", items: listOf(a.elements, "MOP") },
     { zh: "系統需求", items: listOf(a.elements, "SystemRequirement") },
-    { zh: "次系統與元件需求", items: listOf(a.elements, "SubsystemRequirement", "ComponentRequirement", "MOP") },
+    { zh: "次系統與元件需求", items: listOf(a.elements, "SubsystemRequirement", "ComponentRequirement") },
   ];
   const reqIds = new Set(cols.flatMap((c) => c.items.map((e) => e.id)));
   const byId = new Map(a.elements.map((e) => [e.id, e]));
@@ -173,7 +175,7 @@ export function Chain({ view, selectedId, onSelect }: Props) {
           return (
             <g key={e.id} onClick={() => onSelect(e.id)} style={{ cursor: "pointer" }} tabIndex={0} onKeyDown={(k) => { if (k.key === "Enter") onSelect(e.id); }} role="button" aria-label={label(e)}>
               <rect x={p.x + 0.5} y={p.y + 0.5} width={cw - 1} height={34} fill="var(--bg)" stroke={sel ? "var(--ink)" : "var(--line-strong)"} strokeWidth={sel ? 2 : 1} />
-              <text x={p.x + 8} y={p.y + 14} fontSize="9.5" letterSpacing="0.5" fill="var(--ink-faint)">{e.shortName ?? ""}</text>
+              <text x={p.x + 8} y={p.y + 14} fontSize="9.5" letterSpacing="0.5" fill="var(--ink-faint)">{e.shortName ?? (e.category === "MOP" ? `MOP · ${byId.get(e.owner ?? "")?.name ?? ""}` : "")}</text>
               <text x={p.x + 8} y={p.y + 28} fontSize="12" fill="var(--ink)" fontFamily="var(--font-sans)">{wrap(e.name, 24, 1)[0]}</text>
             </g>
           );

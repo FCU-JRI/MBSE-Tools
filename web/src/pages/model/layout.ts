@@ -107,6 +107,8 @@ export const openReqRows = (els: U[], boxed: Set<string>): CalcRow[] => els.filt
 const label = (u: U) => (u.sn ? `${u.sn} ` : "");
 const tradeTotal = (t: U, v: { scores: Record<string, number>; adj: Record<string, number> }, adj: boolean) =>
   t.crit.reduce((a, c) => a + c.w * ((adj ? v.adj[c.id] ?? v.scores[c.id] : v.scores[c.id]) ?? 0), 0);
+/** MOP 的顯示名稱：所屬結構．名稱 */
+const mopName = (M: Model) => (id: string) => { const u = M.U.get(id); return u ? `${M.U.get(u.el.owner ?? "")?.name ?? ""}．${u.name}` : ""; };
 const tpmOk = (t: U) => { const cur = t.vals[t.vals.length - 1]?.v; return cur == null || t.thr == null ? null : t.dir === "le" ? cur <= t.thr : cur >= t.thr; };
 const fmt = (n: number | null | undefined) => (n == null ? "—" : String(+n.toFixed(3)));
 
@@ -121,6 +123,7 @@ export function box(M: Model, e: U, x: number, y: number, w: number, o: { tone?:
     case "req":
       n.kw = "«requirement» " + e.sn; W(e.text, 2); if (e.expr) L.push("$ " + clip(e.expr, w));
       if (e.from.length) L.push(clip("← «derive» " + e.from.map(name).join("、"), w)); if (e.basis.length) L.push(clip("#basis " + e.basis.map(name).join("、"), w));
+      if (e.mop?.measures.length) L.push(clip("«refine» MOP " + e.mop.measures.map(mopName(M)).join("、"), w));
       n.badge = stBadge(e.st); break;
     case "alt": n.kw = `«variation ${e.vkind || "part"} def» ${e.sn}`; n.def = true; e.variants.forEach((v) => L.push(clip((v.picked ? "✓ " : "✗ ") + v.name, w))); break;
     case "trade": n.kw = "〔表〕方案比較 " + e.sn; n.tone = "table"; n.tool = true; n.go = { table: "trade" };
@@ -134,7 +137,11 @@ export function box(M: Model, e: U, x: number, y: number, w: number, o: { tone?:
       if (M.V.has(viewKeyOfPart(e.id))) { L.push("▸ 打開下一層"); n.go = { view: viewKeyOfPart(e.id) }; } break;
     case "action": n.kw = "«action» " + e.sn; n.tone = "out"; W(e.text, 3); break;
     case "state": n.kw = "«state» " + e.sn; W(e.text, 2); e.transitions.forEach((t) => L.push(clip("→ " + (M.U.get(t.to)?.name ?? "") + (t.on ? "：" + t.on : ""), w))); break;
-    case "moe": n.kw = "«requirement» @MOE " + e.sn; if (e.moe) L.push(`最低 ${e.moe.min}／完全 ${e.moe.full}／延伸 ${e.moe.ext}`, `目前 ${e.moe.current} ${e.moe.unit}`); break;
+    case "moe": n.kw = "«requirement» @MOE " + e.sn; if (e.moe) L.push(`最低 ${e.moe.min}／完全 ${e.moe.full}／延伸 ${e.moe.ext}`, `目前 ${e.moe.current} ${e.moe.unit}`);
+      // 追到這個 MOE 的性能量度（MOP）：每個 MOE 至少一個，通常兩個以上
+      L.push(clip(e.mop?.below.length ? `← MOP ${e.mop.below.length}：${e.mop.below.map(mopName(M)).join("、")}` : "← MOP：還沒有", w)); break;
+    case "mop": case "tpm": n.kw = `«attribute» #mop${e.kind === "tpm" ? " #tpm" : ""}`; L.push(clip(`↑ ${e.mop?.moes.map(name).join("、") || "還沒追到 MOE"}`, w));
+      if (e.mop?.reqs.length) L.push(clip("← «refine» " + e.mop.reqs.map(name).join("、"), w)); break;
     case "usecase": n.kw = "«use case» " + e.sn + (e.abnormal ? "（異常）" : ""); n.def = true; W(e.text, 2); break;
     case "source": n.kw = "需求書 " + e.sn; n.tone = "in"; W(e.text, 1); break;
     case "stakeholder": n.kw = "«stakeholder» " + e.sn; n.def = true; W(e.text, 1); break;
@@ -171,7 +178,7 @@ interface Ctx { owner?: string; reqs?: U[]; blocks?: () => { id: string; sn: str
 function loopBand(M: Model, y0: number, els: U[], ctx: Ctx) {
   const alt = els.find((e) => e.kind === "alt"), trade = els.find((e) => e.kind === "trade" && e.alt === alt?.id) ?? els.find((e) => e.kind === "trade");
   const dec = els.find((e) => e.kind === "decision" && e.alt === alt?.id) ?? els.find((e) => e.kind === "decision");
-  const risks = els.filter((e) => e.kind === "risk"), tpms = els.filter((e) => e.kind === "tpm"), confs = els.filter((e) => e.kind === "conflict");
+  const risks = els.filter((e) => e.kind === "risk"), tpms = els.filter((e) => e.kind === "tpm"), mops = els.filter((e) => e.kind === "mop"), confs = els.filter((e) => e.kind === "conflict");
   const nodes: DNode[] = [], edges: DEdge[] = []; let bottom = y0;
   const push = (n: DNode) => { nodes.push(n); bottom = Math.max(bottom, n.y + nodeH(n)); return n; };
   // 上排各框的連線都走同一個高度（TOP），線是直的；框距放得下標籤
@@ -181,10 +188,12 @@ function loopBand(M: Model, y0: number, els: U[], ctx: Ctx) {
   const rc = column(risks, 300, (nT ? nT.y + nodeH(nT) : y0) + 16, 225, 12, (e, x, y, w) => box(M, e, x, y, w));
   rc.nodes.forEach(push);
   const nD = dec ? push(box(M, dec, 571, y0, 205)) : null;
-  if (tpms.length) {
-    const tl = tpms.map((t) => { const cur = t.vals[t.vals.length - 1]; const ok = tpmOk(t); return clip(`${label(t)}${t.name} ${cur ? `${cur.v}（${GATE_ZH[cur.gate]}）` : "—"}／${fmt(t.thr)} ${t.unit} ${ok == null ? "" : ok ? "✓" : "✗"}`, 190); });
-    push({ id: "tpm", x: 835, y: y0, w: 190, kw: "«attribute» #tpm", name: "TPM", lines: tl, tone: "build", go: { table: "params" } });
-    if (nD) edges.push({ k: "rel", f: nD.id, t: "tpm", pts: [[nD.x + nD.w, y0 + TOP], [835, y0 + TOP]], label: "定 TPM" });
+  // 設計迴圈產出的性能量度（MOP）：每個 MOP 往上追到 MOE；標成 TPM 的列各節點的值與門檻（Mars 2026-12-10）
+  if (tpms.length || mops.length) {
+    const tl = tpms.map((t) => { const cur = t.vals[t.vals.length - 1]; const ok = tpmOk(t); return clip(`TPM ${label(t)}${t.name} ${cur ? `${cur.v}（${GATE_ZH[cur.gate]}）` : "—"}／${fmt(t.thr)} ${t.unit} ${ok == null ? "" : ok ? "✓" : "✗"}`, 190); });
+    const ml = mops.map((m) => clip(`${m.name} ↑${m.mop?.moes.length ? m.mop.moes.map((x) => M.U.get(x)?.sn || M.U.get(x)?.name).join("、") : "未追到 MOE"}`, 190));
+    push({ id: "tpm", x: 835, y: y0, w: 190, kw: tpms.length ? "«attribute» #mop #tpm" : "«attribute» #mop", name: mops.length ? "MOP／TPM" : "TPM", lines: [...tl, ...ml], tone: "out", go: { table: "tpm" } });
+    if (nD) edges.push({ k: "rel", f: nD.id, t: "tpm", pts: [[nD.x + nD.w, y0 + TOP], [835, y0 + TOP]], label: "產出 MOP" });
   }
   column(confs, 1045, y0, 140, 12, (e, x, y, w) => box(M, e, x, y, w)).nodes.forEach(push);
   if (nA && nT) edges.push({ k: "rel", f: nA.id, t: nT.id, pts: [[nA.x + nA.w, y0 + TOP], [nT.x, y0 + TOP]], label: "評分" });
@@ -489,6 +498,8 @@ export function viewStats(M: Model, k: string) {
   const els = M.inView(k), reqs = els.filter((e) => e.kind === "req"), pend = reqs.filter((r) => r.st !== "ok" && r.st !== "bad").length;
   const decs = els.filter((e) => e.kind === "decision"), hold = decs.filter((d) => d.gate !== "ok");
   const lines = [`需求 ${reqs.length} 條（待驗證 ${pend}）`];
+  const mops = els.filter((e) => e.kind === "mop" || (e.kind === "tpm" && e.mop)), loose = mops.filter((m) => !m.mop?.moes.length).length;
+  if (mops.length) lines.push(`MOP ${mops.length} 個${loose ? `（${loose} 個還沒追到 MOE）` : ""}`);
   if (decs.length) lines.push(clip("決策 " + decs.map((d) => d.chosen || d.name).join("、"), 230));
   return { lines, badge: (!decs.length ? null : hold.length ? ["喊卡中", "hold"] : ["已放行", "ok"]) as [string, string] | null, reqs: reqs.length, pend, hold };
 }

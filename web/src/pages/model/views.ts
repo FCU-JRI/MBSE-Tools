@@ -4,8 +4,9 @@
 import type { Element, Relation, View } from "../../api.ts";
 import { verdictLookup, verdictOf, worstRow } from "../../verdict.ts";
 import type { SatRow, Verdict } from "../../verdict.ts";
+import { criterionKey, isMop, mopGraph, tpmInfo } from "../../mop.ts";
 
-export type UKind = "source" | "stakeholder" | "concern" | "usecase" | "need" | "goal" | "moe" | "req" | "alt" | "trade" | "risk" | "decision" | "tpm" | "part" | "iface" | "conflict" | "action" | "state";
+export type UKind = "source" | "stakeholder" | "concern" | "usecase" | "need" | "goal" | "moe" | "req" | "alt" | "trade" | "risk" | "decision" | "tpm" | "mop" | "part" | "iface" | "conflict" | "action" | "state";
 export type St = "ok" | "pend" | "bad";
 export interface Variant { id: string; name: string; picked: boolean; rejectWhy: string; scores: Record<string, number>; adj: Record<string, number> }
 export interface Crit { id: string; name: string; w: number; scale: string; key: string }
@@ -23,6 +24,9 @@ export interface U {
   seq: number; next: string | null; transitions: { to: string; on: string }[];
   stakeholder: string | null; actors: string[]; concerns: string[]; abnormal: boolean;
   moe: { min: string; full: string; ext: string; current: string; unit: string } | null;
+  /** MOE、MOP、需求的連結（Mars 2026-12-10）：MOP／TPM 往上連到的（up）、追到的 MOE（moes）、量它的需求（reqs）；
+   *  MOE 是追到它的 MOP（below）；需求是它所量的 MOP（measures）。元素 id */
+  mop: { up: string[]; moes: string[]; reqs: string[]; below: string[]; measures: string[] } | null;
 }
 export interface LView { k: string; layer: number; title: string; short: string; parent: string | null; owner: string | null }
 export interface Model {
@@ -54,7 +58,7 @@ function blank(e: Element, kind: UKind, layer: number): U {
     L: null, C: null, L2: null, C2: null, mitig: "", fix: "", state: "", targets: [], chosen: "", by: "", on: "", gate: "ok", holdWhy: "",
     vals: [], thr: null, dir: "le", unit: "", req: null, alloc: null, mass: null, owner: "", parent: null, kids: [], uses: [],
     a: null, b: null, params: [], type: "", agreeA: "", agreeB: "", seq: 0, next: null, transitions: [],
-    stakeholder: null, actors: [], concerns: [], abnormal: false, moe: null,
+    stakeholder: null, actors: [], concerns: [], abnormal: false, moe: null, mop: null,
   };
 }
 
@@ -96,6 +100,8 @@ export function buildModel(view: View): Model {
   // 滿足者：定義本身，或 satisfy … by 實例路徑 指到的零件用法（順著型別對到定義）
   const satisfier = (reqId: string) => inn(reqId, ["satisfy"]).map((r) => r.from).map((f) => (defIds.has(f) ? f : byId.get(f)?.typeIds.find((t) => defIds.has(t)))).find((f): f is string => !!f) ?? null;
   const ports = els.filter((e) => e.kind === "PortUsage" && e.shortName);
+  const g = mopGraph(a.elements, rel);
+  const ids = (l: readonly { id: string }[]) => l.map((x) => x.id);
   for (const e of els) {
     const c = e.category ?? "";
     let u: U | null = null;
@@ -105,10 +111,11 @@ export function buildModel(view: View): Model {
     else if (c === "UseCase" && /Usage$/.test(e.kind)) { u = blank(e, "usecase", 1); u.actors = out(e.id, ["trace"]).filter((r) => r.form === "actor").map((r) => r.to); u.abnormal = e.attrs.abnormal === "true"; }
     else if (c === "Need") u = blank(e, "need", 1);
     else if (c === "Goal" || c === "Objective") u = blank(e, "goal", 1);
-    else if (c === "MOE") { u = blank(e, "moe", 1); u.moe = { min: e.attrs.threshold ?? "", full: e.attrs.goal ?? "", ext: e.attrs.stretch ?? "", current: e.attrs.current ?? "", unit: e.attrs.unit ?? "" }; u.req = out(e.id, ["refine"])[0]?.to ?? null; }
+    else if (c === "MOE") { u = blank(e, "moe", 1); u.moe = { min: e.attrs.threshold ?? "", full: e.attrs.goal ?? "", ext: e.attrs.stretch ?? "", current: e.attrs.current ?? "", unit: e.attrs.unit ?? "" }; u.req = out(e.id, ["refine"])[0]?.to ?? null;
+      u.mop = { up: [], moes: [], reqs: [], below: ids(g.mopsOf(e)), measures: [] }; }
     else if (c in REQ_LAYER && e.kind === "RequirementUsage") {
       u = blank(e, "req", REQ_LAYER[c]); u.expr = e.attrs.condition ?? ""; u.sat = satisfier(e.id);
-      u.st = reqStatus(e, a.satisfaction);
+      u.st = reqStatus(e, a.satisfaction); u.mop = { up: [], moes: [], reqs: [], below: [], measures: ids(g.measured(e)) };
     } else if (c === "DesignAlternative" && e.kind === "PartDefinition") { u = blank(e, "alt", LAYER_TAG[e.attrs.layer ?? ""] ?? 3); u.vkind = e.doc.includes("做法") ? "action" : "part"; u.sens = e.attrs.sensitivity ?? ""; }
     else if (c === "Risk") {
       u = blank(e, "risk", LAYER_TAG[e.attrs.layer ?? ""] ?? 3);
@@ -119,11 +126,14 @@ export function buildModel(view: View): Model {
       u = blank(e, "decision", LAYER_TAG[e.attrs.layer ?? ""] ?? 3);
       u.by = e.attrs.decidedBy ?? ""; u.on = e.attrs.decidedOn ?? ""; u.gate = e.attrs.releaseStatus === "hold" ? "hold" : "ok"; u.holdWhy = e.attrs.holdReason ?? "";
     } else if (e.kind === "ItemUsage" && !c && e.attrs.conflictState != null) { u = blank(e, "conflict", LAYER_TAG[e.attrs.layer ?? ""] ?? 3); u.state = e.attrs.conflictState; u.targets = out(e.id, ["trace"]).map((r) => r.to); }
-    else if (e.tags.includes("TPM")) {
-      u = blank(e, "tpm", 3);
-      u.vals = TPM_FIELDS.filter(([g, f]) => view.project.gates.includes(g) && e.attrs[f] != null).map(([g, f]) => ({ gate: g, v: Number(e.attrs[f]) }));
-      const t = e.attrs.target ?? ""; u.dir = /≥|>=/.test(t) ? "ge" : "le"; u.thr = num(t); u.unit = t.replace(/^[^\d-]*-?\d+(\.\d+)?\s*/, "").trim();
-      u.req = out(e.id, ["trace"])[0]?.to ?? null;
+    else if (e.tags.includes("TPM") || isMop(e)) {
+      // MOP 掛在所屬結構上（Mars 2026-12-10）；標成 TPM 的，門檻與餘裕取自細化它的需求（舊格式退回 @TPM target）
+      u = blank(e, e.tags.includes("TPM") ? "tpm" : "mop", 3);
+      u.vals = TPM_FIELDS.filter(([gate, f]) => view.project.gates.includes(gate) && e.attrs[f] != null).map(([gate, f]) => ({ gate, v: Number(e.attrs[f]) }));
+      const info = tpmInfo(e, g, view.project.gates);
+      u.dir = info.dir; u.thr = info.thr; u.unit = info.unit;
+      u.req = info.req?.id ?? out(e.id, ["trace"])[0]?.to ?? null;
+      u.mop = { up: ids(g.up(e)), moes: ids(g.moesOf(e)), reqs: ids(g.reqsOf(e)), below: ids(g.below(e)), measures: [] };
     } else if (e.kind === "InterfaceUsage") {
       u = blank(e, "iface", 3); u.type = e.attrs.kind ?? "";
       const end = (side: string) => ports.find((p) => p.shortName === `${e.shortName}-${side}`)?.owner ?? null;
@@ -153,8 +163,9 @@ export function buildModel(view: View): Model {
     const vs = els.filter((x) => x.owner === alt.id && x.kind === "PartUsage");
     const chosen = new Set(decisions.flatMap((d) => out(d.id, ["trace"]).map((r) => r.to)));
     alt.variants = vs.map((v) => ({ id: v.id, name: v.name, picked: chosen.has(v.id), rejectWhy: v.attrs.rejectWhy ?? "", scores: {}, adj: {} }));
-    const critEls = out(alt.id, ["trace", "derive", "refine"]).map((r) => byId.get(r.to)).filter((x): x is Element => !!x && /Requirement|MOP/.test(x.category ?? "") && x.kind === "RequirementUsage");
-    alt.crit = critEls.map((c) => ({ id: c.id, name: c.name, w: Number(c.attrs.weight ?? 1), key: (c.shortName ?? "").replace(/\W/g, "_"),
+    // 準則：需求，或性能量度（MOP，量測；Mars 2026-12-10）
+    const critEls = out(alt.id, ["trace", "derive", "refine"]).map((r) => byId.get(r.to)).filter((x): x is Element => !!x && ((/Requirement|MOP/.test(x.category ?? "") && x.kind === "RequirementUsage") || isMop(x)));
+    alt.crit = critEls.map((c) => ({ id: c.id, name: c.name, w: Number(c.attrs.weight ?? 1), key: (criterionKey(c) ?? "score_").slice(6),
       scale: ["1", "3", "5"].filter((k) => c.attrs[`scale${k}`]).map((k) => `${k}＝${c.attrs[`scale${k}`]}`).join("；") }));
     for (const v of alt.variants) { const ve = byId.get(v.id)!; for (const c of alt.crit) { const s = num(ve.attrs[`score_${c.key}`]); if (s != null) v.scores[c.id] = s; const j = num(ve.attrs[`adjusted_${c.key}`]); if (j != null) v.adj[c.id] = j; } }
     const dec = decisions.find((d) => out(d.id, ["trace"]).some((r) => r.to === alt.id || alt.variants.some((v) => v.id === r.to)));
@@ -197,7 +208,7 @@ export function buildModel(view: View): Model {
     else if (u.kind === "action" || u.kind === "state") viewOf.set(u.id, "L2");
     else if (u.kind === "conflict" && u.layer <= 2) viewOf.set(u.id, "L1");
     else if (u.kind === "req" && u.sat) { const v = atLayer(u.sat, u.layer); if (v) viewOf.set(u.id, v); }
-    else if (u.kind === "tpm" || u.kind === "iface") { const v = defView(u.el.owner); if (v) viewOf.set(u.id, v); }
+    else if (u.kind === "tpm" || u.kind === "mop" || u.kind === "iface") { const v = defView(u.el.owner); if (v) viewOf.set(u.id, v); }
     else if (u.kind === "part" && V.has(vk(u.id))) viewOf.set(u.id, vk(u.id));
     else if (u.kind === "part") { const v = defView(u.parent); if (v) viewOf.set(u.id, v); }
     else if (["alt", "risk", "decision"].includes(u.kind) && u.layer <= 2) viewOf.set(u.id, "L2");
