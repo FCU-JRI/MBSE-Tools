@@ -4,6 +4,15 @@ import type { Analysis } from "./engine.ts";
 import type { Element } from "./extract.ts";
 import { judgedRequirements, overallVerdict, verdictCounts } from "../web/src/verdict.ts";
 import { isLegacyTpm, isMop, isTpm } from "../web/src/mop.ts";
+import { loadFramework } from "./framework.ts";
+
+/** 系統需求可以接受的來源：讀框架檔第 3 層「系統需求」步驟的 derivedFrom（不含來源文件） */
+let sysSources: string[] | null = null;
+export function sysReqSources(): string[] {
+  if (sysSources) return sysSources;
+  const steps = loadFramework().layers.flatMap((l) => [...(l.before ?? []), ...(l.steps ?? []), ...(l.after ?? [])]);
+  return (sysSources = (steps.find((s) => (s.produces ?? []).includes("SystemRequirement"))?.derivedFrom ?? ["MissionRequirement", "MOE", "Objective"]).filter((x) => x !== "Doc"));
+}
 
 export interface CheckResult {
   id: string;
@@ -93,8 +102,8 @@ export const GATES: GateDef[] = [
       { id: "phases", label: "定義任務階段（執行概念）", hint: "到「行為」分頁新增任務階段並排出先後。", run: atLeastOne("任務階段", "MissionPhase") },
       { id: "sys-req", label: "建立系統層需求", hint: "到「需求」分頁新增系統層需求。", run: atLeastOne("系統層需求", "SystemRequirement") },
       { id: "sys-req-derive", label: "每條系統層需求都有來源", hint: "建立「衍生自」關係，連到任務需求、MOE 或目的（和流程頁第 3 層「系統需求」同一組來源）。",
-        // 細化指到 MOP 是「量什麼」，不是來源（Mars 2026-12-10）；其他目標照舊都算，既有專案不退步
-        run: every(["SystemRequirement"], (c, e) => c.a.relations.some((r) => r.from === e.id && ["derive", "refine", "trace"].includes(r.kind) && !isMop(c.a.elements.find((x) => x.id === r.to))), "來源") },
+        // 來源只接受框架檔第 3 層「系統需求」的 derivedFrom（任務需求、MOE、目的），兩邊同一份資料（Mars 2026-12-10 決定收緊）
+        run: every(["SystemRequirement"], (c, e) => c.a.relations.some((r) => r.from === e.id && ["derive", "refine", "trace"].includes(r.kind) && sysReqSources().includes(c.a.elements.find((x) => x.id === r.to)?.category ?? "")), "任務需求、MOE 或目的來源") },
       { id: "risk", label: "初步風險評估", hint: "到模型頁左欄「風險與安全」新增風險。", run: atLeastOne("風險", "Risk") },
       { id: "gantt", label: "任務時程與里程碑（甘特圖）", hint: "到「專案管理」頁建立任務。AEAS 規定所有年度計畫都要有甘特圖。",
         run: (c) => ({ pass: c.tasks > 0, detail: c.tasks > 0 ? `已有 ${c.tasks} 項任務` : "尚未建立任務" }) },

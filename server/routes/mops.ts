@@ -51,7 +51,7 @@ export function mount(app: Express): void {
     if (up) {
       const file = rootFile(a);
       const base = changes.get(file) ?? await store.readFile(id, file);
-      changes.set(file, insertInto(base, inFile(a, file), ROOT_PACKAGE, null, (ind) => relationSnippet({ kind: "refine", from: `${owner.qualifiedName}::${name}`, to: up.qualifiedName }, ind)));
+      changes.set(file, insertInto(base, inFile(a, file), ROOT_PACKAGE, null, (ind) => relationSnippet({ kind: "trace", from: `${owner.qualifiedName}::${name}`, to: up.qualifiedName }, ind)));
     }
     const r = await store.saveFiles(id, changes, author(req), `新增性能量度：${owner.name}．${name}`);
     if (!r.saved) return res.status(422).json({ saved: false, diagnostics: r.analysis.diagnostics });

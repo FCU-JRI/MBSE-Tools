@@ -1,6 +1,6 @@
 // MOE、MOP、需求、TPM 各自是不同的東西（Mars 2026-12-10，依 NASA SP-2016-6105 Rev2 §4.1.1.2.6、§4.2.1.2.5）。前後端共用，沒有依賴任何套件。
 // - MOE：任務定義層的成功判準（requirement … : MOE）。
-// - MOP：所屬結構上可以量的性能特性（#mop attribute），往上用「細化」追到 MOE，或經過上一層的 MOP。
+// - MOP：所屬結構上可以量的性能特性（#mop attribute），往上用「追溯」追到 MOE，或經過上一層的 MOP。
 // - 需求：某個 MOP 的門檻，用「細化」指到它所量的 MOP，數值條件直接引用那個屬性。
 // - TPM：MOP 上的 #tpm 標記；各審查節點的值在 @TpmTrend，門檻與餘裕取自細化這個 MOP 的需求。
 
@@ -20,7 +20,7 @@ export const isLegacyTpm = (e: MEl): boolean => isTpm(e) && e.kind === "Attribut
 export const isMoe = (e: MEl | undefined): boolean => !!e && e.category === "MOE" && e.kind === "RequirementUsage";
 /** 四種需求（任務、系統、次系統、元件） */
 export const isReq = (e: MEl | undefined): boolean => !!e && e.kind === "RequirementUsage" && /^(Mission|System|Subsystem|Component)Requirement$/.test(e.category ?? "");
-/** MOP 往上連（到 MOE 或上一層 MOP）的關係種類：寫的時候用細化，讀的時候追溯也算 */
+/** MOP 往上連（到 MOE 或上一層 MOP）的關係種類：寫的時候用追溯（Mars 2026-12-10），讀的時候細化也算（之前的寫法） */
 export const UP_KINDS = ["refine", "trace"];
 
 /** 屬性名稱的寫法：識別字照寫，其他（中文等）加單引號 */

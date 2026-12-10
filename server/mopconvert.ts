@@ -1,12 +1,12 @@
 // 性能量度（MOP）舊格式轉換（Mars 2026-12-10）：先預覽、逐條新舊對照，人確認後一次套用（一次提交，可以復原）。不會自動或靜默轉換。
 // 舊格式有兩種：
 // 1. MOP 寫成需求（requirement <'MOP-001'> '觸水下降率應小於 12 m/s' : MOP），通常還「衍生自」某條需求。
-//    → 掛到所屬結構的 #mop 屬性，名稱去掉「應」與門檻；原本衍生自的需求改成「細化」這個 MOP，MOP 再往上細化到那條需求所屬的 MOE。
+//    → 掛到所屬結構的 #mop 屬性，名稱去掉「應」與門檻；原本衍生自的需求改成「細化」這個 MOP，MOP 再往上「追溯」到那條需求所屬的 MOE。
 // 2. #tpm 標在不是 MOP 的屬性上 → 補上 #mop，往上連到哪個 MOE 由人指定。
 // 判斷不出來的（所屬結構、往上連到哪裡、說明裡的目前值是哪個節點）列為「待指定」，不猜。
 import type { Analysis } from "./engine.ts";
 import type { Element, Relation } from "./extract.ts";
-import { deleteElementText, insertInside, insertInto, readCondition, relationSnippet, removeLocs, setVerifiesText } from "./edits.ts";
+import { canInsertInside, deleteElementText, insertInside, insertInto, quote, readCondition, relationSnippet, removeLocs, setVerifiesText } from "./edits.ts";
 import { ROOT_PACKAGE } from "./engine.ts";
 import { TPM_FIELDS, attrRef, isLegacyMop, isLegacyTpm, isMoe, isMop, isReq, termFor } from "../web/src/mop.ts";
 
@@ -48,6 +48,8 @@ export interface ConvItem {
   /** 方案比較的分數屬性要跟著改名（score_MOP_001 → score_新名稱） */
   scores: { variant: Ref; from: string; to: string }[];
   notes: string[];
+  /** 舊 MOP 自己的門檻沒有任何需求量它時，轉換順便建一條需求（Mars 2026-12-10）：名稱與說明沿用舊的需求句，條件改成引用新的 MOP，原本的滿足者照樣滿足它 */
+  newReq: { shortName: string; name: string; category: string; doc: string; param: string; expr: string; satisfiers: Ref[] } | null;
   /** ready＝可以直接套用；pending＝有待指定的項目（所屬結構沒定就不會轉這一條） */
   status: "ready" | "pending";
   pending: string[];
@@ -55,6 +57,7 @@ export interface ConvItem {
 
 export interface Override { skip?: boolean; owner?: string; up?: string[]; name?: string; gates?: Record<string, string> }
 
+const REQ_OF: Record<string, [string, string]> = { System: ["SystemRequirement", "REQ-SYS"], Subsystem: ["SubsystemRequirement", "REQ-SUB"], Component: ["ComponentRequirement", "REQ-CMP"] };
 const labelOf = (e: Element | undefined) => (e ? (e.shortName ? `${e.shortName} ${e.name}` : e.name) : "");
 const ref = (e: Element): Ref => ({ id: e.id, label: labelOf(e), qn: e.qualifiedName });
 
@@ -148,6 +151,9 @@ export function planConversion(a: Analysis, texts: Map<string, string>, override
   const byId = new Map(a.elements.map((e) => [e.id, e]));
   const own = (e: Element) => !e.shared && texts.has(e.file);
   const items: ConvItem[] = [];
+  // 新建需求的編號：各前綴接在現有最大號後面，同一次轉換裡不重複
+  const taken = new Set(a.elements.map((e) => e.shortName).filter((x): x is string => !!x));
+  const nextSn = (prefix: string) => { let n = 1; while (taken.has(`${prefix}-${String(n).padStart(3, "0")}`)) n++; const sn = `${prefix}-${String(n).padStart(3, "0")}`; taken.add(sn); return sn; };
   const relText = (r: Relation, el: Element) => `${r.from === el.id ? "→" : "←"} ${r.kind} ${labelOf(byId.get(r.from === el.id ? r.to : r.from))}`;
 
   for (const el of a.elements.filter((e) => isLegacyMop(e) && own(e))) {
@@ -170,9 +176,18 @@ export function planConversion(a: Analysis, texts: Map<string, string>, override
     const upEls = ov.up ? ov.up.map((i) => byId.get(i)).filter((x): x is Element => !!x) : direct.length ? direct : viaReq;
     const upWhy = ov.up ? "人指定" : direct.length ? "原本直接連到" : viaReq.length ? "原本相連需求所屬的 MOE 鏈" : "找不到 MOE 鏈，請指定";
     const events = rels.filter((r) => r.kind === "verify" && r.to === el.id).map((r) => byId.get(r.from)).filter((x): x is Element => !!x);
+    // 舊 MOP 自己有門檻、但沒有需求量它：建一條需求接住這個門檻，原本的滿足者改成滿足這條需求
+    const kind = owner?.kind === "PartDefinition" ? REQ_OF[owner.category ?? ""] : undefined;
+    const satisfiers = rels.filter((r) => r.kind === "satisfy" && r.to === el.id).map((r) => byId.get(r.from)).filter((x): x is Element => !!x);
+    const newReq = cond?.expr && !reqs.length && kind ? {
+      shortName: nextSn(kind[1]), name: el.name, category: kind[0], doc: el.doc, param: cond.param || "s",
+      // 條件裡的屬性改成新的 MOP 名稱（沿用既有屬性時名稱不變）
+      expr: ((tok) => (tok ? cond.expr.split(`.${tok}`).join(`.${attrRef(newName)}`) : cond.expr))(/^\w+\.([A-Za-z_][A-Za-z0-9_]*|'(?:[^'\\]|\\.)*')/.exec(cond.expr)?.[1]),
+      satisfiers: satisfiers.map(ref),
+    } : null;
     const keep = rels.filter((r) => ["trace", "basis", "fix"].includes(r.kind) && !reqs.includes(other(r)!) && !(r.from === el.id && upEls.includes(other(r)!)) && other(r))
       .map((r) => ({ kind: r.kind, other: ref(other(r)!), out: r.from === el.id }));
-    const used = new Set([...reqs.map((r) => r.id), ...upEls.map((u) => u.id), ...events.map((e) => e.id), ...keep.map((k) => k.other.id)]);
+    const used = new Set([...reqs.map((r) => r.id), ...upEls.map((u) => u.id), ...events.map((e) => e.id), ...keep.map((k) => k.other.id), ...(newReq ? satisfiers.map((x) => x.id) : [])]);
     const drops = rels.filter((r) => !used.has(other(r)?.id ?? "")).map((r) => relText(r, el));
     const values = sameGate(docValues(el.doc).map((v, i) => ({ ...v, gate: ov.gates?.[String(i)] ?? v.gate })));
     const sn = el.shortName?.replace(/\W/g, "_");
@@ -185,7 +200,8 @@ export function planConversion(a: Analysis, texts: Map<string, string>, override
     ];
     const notes = [
       ...(el.shortName ? [`原編號 ${el.shortName} 寫進說明（MOP 屬性不加短名稱，解析器才取得到值）`] : []),
-      ...(cond?.expr && !reqs.length ? [`原本的門檻「${cond.expr}」沒有需求量它，只留在說明裡；要判定 PASS／FAIL，請新增需求細化這個 MOP`] : []),
+      ...(newReq ? [`原本的門檻「${cond!.expr}」沒有需求量它：會新增需求 ${newReq.shortName}「${newReq.name}」接住這個門檻並細化這個 MOP${newReq.satisfiers.length ? `，原本的滿足者改成滿足它` : ""}`] : []),
+      ...(cond?.expr && !reqs.length && !newReq ? [`原本的門檻「${cond.expr}」沒有需求量它；所屬結構指定後會新增一條需求接住它`] : []),
       ...(cond?.expr && reqs.length ? [`原本的門檻「${cond.expr}」留在說明裡；判定改由量它的需求負責`] : []),
       ...(existing ? [`所屬結構上已經有屬性「${existing.name}」，直接把它標成 MOP`] : []),
     ];
@@ -195,7 +211,7 @@ export function planConversion(a: Analysis, texts: Map<string, string>, override
       newName, owner: owner ? ref(owner) : null, ownerWhy: ov.owner ? "人指定" : own0.why, ownerCandidates: (own0.cands.length ? own0.cands : a.elements.filter((e) => e.kind === "PartDefinition" && STRUCT.has(e.category ?? "") && !e.shared)).map(ref),
       reuse: !!existing, type: existing ? existing.types[0] ?? "" : typeForUnit(term?.unit ?? /\[([^\]]+)\]\s*$/.exec(cond?.expr ?? "")?.[1] ?? /-?\d+(?:\.\d+)?\s*([A-Za-z][A-Za-z/·*^²]*)/.exec(el.name)?.[1] ?? ""),
       up: upEls.map(ref), upWhy, reqs: reqs.map(ref), verifyMoves: events.map((ev) => ({ event: ref(ev), to: reqs.map(ref) })), keep, drops,
-      values, tpm: el.tags.includes("TPM") || values.some((v) => v.gate), scores, notes,
+      values, tpm: el.tags.includes("TPM") || values.some((v) => v.gate), scores, notes, newReq,
       status: pending.length ? "pending" : "ready", pending,
     });
   }
@@ -210,7 +226,7 @@ export function planConversion(a: Analysis, texts: Map<string, string>, override
       key: el.qualifiedName, kind: "legacyTpm", id: el.id,
       old: { label: `${owner ? `${owner.name}．` : ""}${el.name}`, doc: el.doc, cond: el.attrs.target ? `門檻（舊寫法）${el.attrs.target}` : "", relations: a.relations.filter((r) => r.from === el.id || r.to === el.id).map((r) => relText(r, el)), file: el.file },
       newName: el.name, owner: owner ? ref(owner) : null, ownerWhy: "原本所在的結構", ownerCandidates: [], reuse: true, type: el.types[0] ?? "", up: upEls.map(ref), upWhy: ov.up ? "人指定" : "請指定",
-      reqs: [], verifyMoves: [], keep: [], drops: [], values, tpm: true, scores: [],
+      reqs: [], verifyMoves: [], keep: [], drops: [], values, tpm: true, scores: [], newReq: null,
       notes: ["補上 #mop，各節點的值照舊", ...(el.attrs.target ? ["門檻還是舊寫法 target；之後請寫成需求並細化這個 MOP"] : [])],
       status: pending.length ? "pending" : "ready", pending,
     });
@@ -264,7 +280,8 @@ export async function applyConversion(texts0: Map<string, string>, analyze: Anal
       let el = find(it.key, "RequirementUsage");
       if (!el) { skipped.push({ key: it.key, why: "找不到舊的 MOP" }); continue; }
       // 1. 驗證事件改成驗證量它的需求
-      for (const mv of it.verifyMoves) {
+      // （會新增需求的，等需求建好再改，見 4b）
+      for (const mv of it.newReq ? [] : it.verifyMoves) {
         const ev = find(mv.event.qn);
         if (!ev) continue;
         const cur = a.relations.filter((r) => r.kind === "verify" && r.from === ev.id).map((r) => a.elements.find((e) => e.id === r.to)?.qualifiedName).filter((x): x is string => !!x && x !== it.key);
@@ -297,12 +314,33 @@ export async function applyConversion(texts0: Map<string, string>, analyze: Anal
         // 原本的需求句、說明與門檻留在註解裡，不會不見
         const x = find(mopQn, "AttributeUsage")!;
         const note = [`原本寫成需求：${it.old.label}。`, it.old.doc, it.old.cond ? `原條件：${it.old.cond}。` : ""].filter(Boolean).join(" ").replace(/\*\//g, "* /");
-        put(x.file, insertInside(texts.get(x.file)!, x, (ind) => `${ind}comment /* ${note} */\n${trend && !x.metaLoc.TpmTrend ? `${ind}${trend}\n` : ""}`));
+        if (canInsertInside(texts.get(x.file)!, x)) put(x.file, insertInside(texts.get(x.file)!, x, (ind) => `${ind}comment /* ${note} */\n${trend && !x.metaLoc.TpmTrend ? `${ind}${trend}\n` : ""}`));
+        else {
+          // 屬性和別的內容寫在同一行、插不進去：註解改放在根套件，內容一樣留著
+          if (trend) throw new Error(`「${x.name}」和其他內容寫在同一行，無法寫入各節點的值，請先到原始碼把它換行。`);
+          put(root(), insertInto(texts.get(root())!, a.elements.filter((e) => e.file === root()), ROOT_PACKAGE, null, (ind) => `${ind}comment /* ${it.owner!.label}．${x.name}：${note} */\n`));
+        }
         await reparse();
       } else {
         const docLine = [`原本寫成需求：${it.old.label}。`, it.old.doc, it.old.cond ? `原條件：${it.old.cond}。` : ""].filter(Boolean).join(" ").replace(/\*\//g, "* /");
         put(owner.file, insertInside(texts.get(owner.file)!, owner, (ind) => `${ind}#mop${it.tpm ? " #tpm" : ""} attribute ${attrRef(it.newName)} : ${it.type} {\n${ind}    doc /* ${docLine} */\n${trend ? `${ind}    ${trend}\n` : ""}${ind}}\n`));
         await reparse();
+      }
+      // 4b. 舊門檻沒有需求量它：新增一條需求（放在舊 MOP 原本所在的套件），驗證事件改驗證它
+      if (it.newReq) {
+        const r = it.newReq, pkgQn = it.key.split("::").slice(0, -1).join("::");
+        const pkg = a.elements.find((e) => e.kind === "Package" && e.qualifiedName === pkgQn);
+        const body = (ind: string) => `${ind}requirement <'${r.shortName}'> ${quote(r.name)} : ${r.category} {\n${r.doc ? `${ind}    doc /* ${r.doc.replace(/\*\//g, "* /")} */\n` : ""}${ind}    subject ${r.param} : ${ownerQn.split("::").map(quote).join("::")};\n${ind}    require constraint { ${r.expr} }\n${ind}}\n`;
+        put(pkg ? pkg.file : root(), pkg ? insertInside(texts.get(pkg.file)!, pkg, body) : insertInto(texts.get(root())!, a.elements.filter((e) => e.file === root()), ROOT_PACKAGE, null, body));
+        await reparse();
+        const reqQn = `${pkgQn}::${r.name}`;
+        for (const mv of it.verifyMoves) {
+          const ev = find(mv.event.qn);
+          if (!ev) continue;
+          const cur = a.relations.filter((x) => x.kind === "verify" && x.from === ev.id).map((x) => a.elements.find((e) => e.id === x.to)?.qualifiedName).filter((x): x is string => !!x);
+          put(ev.file, setVerifiesText(texts.get(ev.file)!, ev, [...new Set([...cur, reqQn])]));
+          await reparse();
+        }
       }
     } else {
       const el = find(it.key, "AttributeUsage");
@@ -314,10 +352,15 @@ export async function applyConversion(texts0: Map<string, string>, analyze: Anal
     // 5. 新的關係寫在根套件：需求細化 MOP、MOP 細化 MOE（或上一層 MOP）、其他關係改指到 MOP
     const lines: string[] = [];
     for (const r of it.reqs) lines.push(relationSnippet({ kind: "refine", from: r.qn, to: mopQn }, ""));
+    if (it.newReq) {
+      const reqQn = `${it.key.split("::").slice(0, -1).join("::")}::${it.newReq.name}`;
+      lines.push(relationSnippet({ kind: "refine", from: reqQn, to: mopQn }, ""));
+      for (const x of it.newReq.satisfiers) if (find(x.qn)) lines.push(relationSnippet({ kind: "satisfy", from: x.qn, to: reqQn }, ""));
+    }
     for (const u of it.up) {
       // 往上連到另一個舊 MOP：連到它轉換後的新 MOP；那一條沒有轉（待指定）時先不連，由框架檢查提醒
       const to = plan.some((p) => p.key === u.qn) ? target.get(u.qn) : u.qn;
-      if (to && find(to)) lines.push(relationSnippet({ kind: "refine", from: mopQn, to }, ""));
+      if (to && find(to)) lines.push(relationSnippet({ kind: "trace", from: mopQn, to }, "")); // MOP 往上用追溯（Mars 2026-12-10）
     }
     for (const k of it.keep) if (find(k.other.qn)) lines.push(relationSnippet({ kind: k.kind as "trace", from: k.out ? mopQn : k.other.qn, to: k.out ? k.other.qn : mopQn }, ""));
     if (lines.length) {

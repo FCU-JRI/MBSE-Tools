@@ -40,7 +40,7 @@ package Project {
     }
 
     // ───────── 性能量度（MOP）與 TPM ─────────
-    // MOP 是設計產出、可以量的特性（不寫「應」與門檻），標 #mop 掛在所屬結構上，用細化往上追到 MOE（或上一層的 MOP）。
+    // MOP 是設計產出、可以量的特性（不寫「應」與門檻），標 #mop 掛在所屬結構上，用追溯往上連到 MOE（或上一層的 MOP）。
     // 需求寫的是 MOP 的門檻：需求細化 MOP，數值條件直接引用那個屬性。重點項目再標 #tpm，各審查節點的值到了節點再到 MOP 的右欄填。
 
     // ───────── 結構 ─────────
@@ -63,9 +63,9 @@ package Project {
             :>> dryMass = 18.5 [kg];
         }
         // MOP 往上追到 MOE：遠地點與乾重直接追到遠地點誤差，總衝量經過遠地點（上一層的 MOP）
-        #refinement dependency from '火箭'::apogee to NGOs::'遠地點誤差';
-        #refinement dependency from '火箭'::dryMass to NGOs::'遠地點誤差';
-        #refinement dependency from '推進次系統'::totalImpulse to '火箭'::apogee;
+        #trace dependency from '火箭'::apogee to NGOs::'遠地點誤差';
+        #trace dependency from '火箭'::dryMass to NGOs::'遠地點誤差';
+        #trace dependency from '推進次系統'::totalImpulse to '火箭'::apogee;
     }
 
     // ───────── 行為 ─────────

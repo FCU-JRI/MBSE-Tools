@@ -55,7 +55,7 @@ package JRI {
     public import ModelingMetadata::refinement;
     /* 性能量度 MOP（Measure of Performance）：從工程角度描述、可以量的性能特性，例如「觸水下降率」。不寫「應」、不寫門檻。
        用 SysML v2 標準庫 ParametersOfInterestMetadata 的 #mop 標在所屬結構（part def）的屬性上；不要加短名稱 <…>（解析器取不到值）。
-       往上追到效能量度或上一層的 MOP：#refinement dependency from MOP to MOE（或上一層 MOP）;
+       往上追到效能量度或上一層的 MOP：#trace dependency from MOP to MOE（或上一層 MOP）;
        需求寫的是 MOP 的門檻：#refinement dependency from 需求 to MOP; 數值條件直接引用這個屬性。
        用法：part def '回收次系統' :> Subsystem { #mop attribute '觸水下降率' : SpeedValue; } */
     public import ParametersOfInterestMetadata::MeasureOfPerformance;

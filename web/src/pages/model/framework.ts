@@ -29,8 +29,6 @@ const CHECK_LINKS: Record<string, string[]> = {
   expectationTracesStakeholder: ["trace"], stakeholderInUseCase: ["trace"], tracedAndVerifiable: ["derive", "trace"],
   functionAllocated: ["allocate"], twoSources: ["derive", "basis"], hasAlternative: ["trace"], tradeSelected: ["trace"],
   constraintsPassAndApproved: ["satisfy"],
-  // MOE、MOP、需求（Mars 2026-12-10）：MOP 細化 MOE 或上一層 MOP；需求細化它所量的 MOP
-  mopsTraceToMoe: ["refine"], reqMeasuresMop: ["refine"],
 };
 
 /** 工具箱（MOD-14）：這一層的框架自動化需要哪些元素與關係。元素＝本層產生、且是模型元素的類型（elementTypes 裡不是 record）。 */

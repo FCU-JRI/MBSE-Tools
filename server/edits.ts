@@ -671,7 +671,7 @@ export function setVerifiesText(content: string, el: Element, requirements: stri
     return insertInside(content, el, (indent) => `${indent}objective { ${body} }\n`);
   }
   const m = found[0];
-  if (!/^(\s*verify\s+[^;{}]+;\s*)*$/.test(m[2])) throw new UserError("這個驗證事件的 objective 裡還有 verify 以外的內容，請到模型頁的「原始碼」修改。");
+  if (!/^\s*(verify\s+[^;{}]+;\s*)*$/.test(m[2])) throw new UserError("這個驗證事件的 objective 裡還有 verify 以外的內容，請到模型頁的「原始碼」修改。");
   let next: string;
   if (body) next = seg.slice(0, m.index) + `objective${m[1]}{ ${body} }` + seg.slice((m.index ?? 0) + m[0].length);
   else {

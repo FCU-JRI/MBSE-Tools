@@ -44,9 +44,10 @@ description: JRI 的系統工程作業程序。在這個儲存庫裡建立或修
 **MOE、MOP、需求、TPM 各自不同**（依 NASA SP-2016-6105 Rev2）：
 
 - MOE（效能量度）：任務角度的成功判準，留在第 1 層，`requirement … : MOE`。
-- MOP（性能量度）：每一層設計迴圈的產出，是可以量的特性（例如「觸水下降率」），**不寫「應」、不寫門檻**。寫成所屬結構（`part def`）上的屬性，加 `#mop`，不要加短名稱 `<…>`（解析器會取不到值）。每個 MOP 都要用細化往上追到 MOE，可以直接追，也可以經過上一層的 MOP。每個 MOE 至少一個 MOP，通常兩個以上。
+- MOP（性能量度）：每一層設計迴圈的產出，是可以量的特性（例如「觸水下降率」），**不寫「應」、不寫門檻**。寫成所屬結構（`part def`）上的屬性，加 `#mop`，不要加短名稱 `<…>`（解析器會取不到值）。每個 MOP 都要用追溯（`#trace`）往上連到 MOE，可以直接追，也可以經過上一層的 MOP。每個 MOE 至少一個 MOP，通常兩個以上。
 - 需求：寫某個 MOP 的門檻，例如「觸水下降率應小於 12 m/s」。用細化指到它所量的 MOP，數值條件直接引用那個屬性，工具才判得出 PASS／FAIL。
 - TPM：從 MOP 挑出的重點項目，在 MOP 前再加 `#tpm`，各審查節點的值寫在 `@TpmTrend`；門檻與餘裕由工具從細化它的需求算出。
+- 工具對 MOP 的檢查（MOE 有沒有 MOP、MOP 有沒有追溯到 MOE、有數值的需求有沒有指到 MOP）都只提醒、不擋。系統需求的來源要是任務需求、MOE 或目的（MDR 會檢查）。
 - 舊專案若把 MOP 寫成需求（`requirement … : MOP`），或 `#tpm` 標在不是 MOP 的屬性上，不要自己改寫：請使用者到模型頁左欄「性能量度」用「舊格式轉換」，先預覽再套用。
 
 ```sysml
@@ -55,7 +56,7 @@ part def '回收次系統' :> Subsystem {
         @TpmTrend { atMDR = 13.5; atPDR = 11.8; }
     }
 }
-#refinement dependency from Structure::'回收次系統'::'觸水下降率' to NGOs::'回收成功';   // MOP 追到 MOE
+#trace dependency from Structure::'回收次系統'::'觸水下降率' to NGOs::'回收成功';   // MOP 追到 MOE
 requirement <'REQ-SUB-003'> '觸水下降率上限' : SubsystemRequirement {
     doc /* 回收次系統應使觸水下降率小於 12 m/s。 */
     subject s : Structure::'回收次系統';

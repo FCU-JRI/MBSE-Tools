@@ -77,9 +77,9 @@ export function MopPanel({ view, el, busy, call, setSel, trend }: { view: View; 
             <optgroup label="效能量度（MOE）">{choices.filter((e) => isMoe(e)).map((e) => <option key={e.id} value={e.id}>{label(e)}</option>)}</optgroup>
             <optgroup label="上一層的性能量度（MOP）">{choices.filter((e) => isMop(e)).map((e) => <option key={e.id} value={e.id}>{mopLabel(els, e)}</option>)}</optgroup>
           </select>
-          <button type="button" className="tbtn" disabled={busy || !up} onClick={async () => { if (await call(() => api(`/projects/${pid}/relations`, "POST", { kind: "refine", from: el.id, to: up }), "已連上。")) setUp(""); }}>連上</button>
+          <button type="button" className="tbtn" disabled={busy || !up} onClick={async () => { if (await call(() => api(`/projects/${pid}/relations`, "POST", { kind: "trace", from: el.id, to: up }), "已連上。")) setUp(""); }}>連上</button>
         </div>
-        <span className="caption">用「細化」連：MOP 是 MOE 在工程上可以量的樣子。</span>
+        <span className="caption">用「追溯」連（Mars 2026-12-10）：這個 MOP 支撐哪個 MOE，或哪個上一層的 MOP。</span>
       </div>
       {below.length > 0 && <div className="field"><span className="label">下一層的 MOP</span>{below.map((b) => <Rel key={b.id} el={el} other={b as Element} kind="in" view={view} busy={busy} call={call} setSel={setSel} />)}</div>}
       <div className="field">

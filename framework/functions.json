@@ -558,9 +558,9 @@
   },
   {
    "id": "FW-11",
-   "zh": "MOE、MOP、需求的檢查：每個 MOE 至少一個 MOP、每個 MOP 追到 MOE、有數值的需求指到所量的 MOP",
+   "zh": "MOE、MOP、需求的提醒（只提醒、不擋）：MOE 沒有或只有一個 MOP、MOP 沒追溯到 MOE、有數值的需求沒指到 MOP、條件沒用到 MOP、舊格式",
    "area": "框架",
-   "where": "流程頁＋審查節點",
+   "where": "流程頁",
    "api": "",
    "reads": [
     "model",
@@ -569,9 +569,9 @@
    "writes": [],
    "status": "ok",
    "sources": "Mars 2026-12-10",
-   "framework": "layers.system.systemMops；layers.subsystem.subsystemMops；designLoop.outputs",
-   "verify": "第 3 層 systemMops、systemReqMops（MDR）；第 4 層 subsystemMops、subsystemReqMops、componentMops、componentReqMops（PDR）；MOE 只有一個 MOP、條件沒用到 MOP、舊格式只提醒",
-   "note": "server/framework.ts mopsTraceToMoe、reqMeasuresMop、mopNotes；只影響框架檢查與流程頁，不影響迴圈進度與卡點"
+   "framework": "crossCutting.measures；designLoop.outputs",
+   "verify": "流程頁「性能量度提醒」列出各種情況；不出現在節點檢查，不影響迴圈進度與卡點（Mars 2026-12-10 決定都只提醒）",
+   "note": "server/framework.ts mopNotes"
   },
   {
    "id": "HOME-01",

@@ -222,8 +222,8 @@ export interface HoldPoint { category: string; zh: string; fromLayer: string; fr
 export interface Approval { ok: boolean; detail: string; source: "branches" }
 /** 缺「為什麼／判定條件」（@DesignRationale）的元素。只是警告：不影響迴圈進度、卡點與節點檢查。 */
 export interface RationaleGap { id: string; name: string; category: string; missing: ("why" | "judge")[]; text: string }
-/** MOE、MOP、需求、TPM 的提醒（只提醒、不擋）：MOE 只有一個 MOP（NASA 說通常兩個以上）、需求指到 MOP 但條件沒用到它、還有舊格式要轉換。 */
-export interface MopNote { id: string | null; name: string; kind: "oneMop" | "condition" | "legacyMop" | "legacyTpm"; text: string }
+/** MOE、MOP、需求、TPM 的提醒（Mars 2026-12-10 決定全部只提醒、不擋）：MOE 沒有或只有一個 MOP、MOP 沒追溯到 MOE、有數值的需求沒指到 MOP、條件沒用到 MOP、舊格式要轉換。 */
+export interface MopNote { id: string | null; name: string; kind: "noMop" | "oneMop" | "untraced" | "unmeasured" | "condition" | "legacyMop" | "legacyTpm"; text: string }
 /** 喊卡中的設計決策（releaseStatus = "hold"，Mars 2026-11-27 決定只警告）：下一層照常可寫，但顯示這則警告；不擋迴圈、卡點與節點檢查。 */
 export interface HoldDecision { id: string; name: string; reason: string; text: string }
 /** 算到某條風險的一個迴圈 */
@@ -467,28 +467,6 @@ const CHECKS: Partial<Record<string, CheckFn>> = {
       ...ifs.filter((e) => !((e.attrs.agreedA ?? "").trim() && (e.attrs.agreedB ?? "").trim())).map((e) => ({ id: e.id, text: `${h.name(e)} 還沒有兩端都同意。` })),
     ];
   },
-  // ── MOE、MOP、需求（Mars 2026-12-10）──
-  // 這一層的 MOP 都追到 MOE；系統層這一步另外檢查每個 MOE 至少一個 MOP（只有一個時另外提醒，見 mopNotes）
-  mopsTraceToMoe: (h, s) => {
-    const g = h.mops(), level = s.arg ?? "System";
-    const issues: FwIssue[] = [];
-    for (const m of h.a.elements.filter((e) => isMop(e) && !e.shared)) {
-      const host = h.byId.get(m.owner ?? ""), cat = host?.kind === "PartDefinition" ? host.category : null;
-      const mine = level === "System" ? cat !== "Subsystem" && cat !== "Component" : cat === level;
-      if (!mine) continue;
-      const label = `${host ? `${host.name}．` : ""}${m.name}`;
-      if (!cat || !STRUCT.has(cat)) issues.push({ id: m.id, text: `性能量度「${label}」沒有掛在系統、次系統或元件上。` });
-      if (!g.moesOf(m).length) issues.push({ id: m.id, text: `性能量度「${label}」還沒有追到效能量度（MOE）：用「細化」連到 MOE，或連到上一層的 MOP。` });
-    }
-    if (level === "System") for (const moe of h.of("MOE")) if (!g.mopsOf(moe).length) issues.push({ id: moe.id, text: `${h.name(moe)} 還沒有任何性能量度（MOP）追到它。` });
-    return issues;
-  },
-  // 有數值條件的需求都要用細化指到它所量的 MOP
-  reqMeasuresMop: (h, s) => {
-    const g = h.mops();
-    return h.of(s.arg ?? "SystemRequirement").filter((r) => r.constrained && !g.measured(r).length)
-      .map((r) => ({ id: r.id, text: `${h.name(r)} 有數值條件，但還沒有用「細化」指到它所量的性能量度（MOP）。` }));
-  },
   requirementHasEvent: (h) => h.of("SystemRequirement", "SubsystemRequirement", "ComponentRequirement").filter((r) => h.inn(r, ["verify"]).length === 0).map((r) => ({ id: r.id, text: `${h.name(r)} 還沒有驗證事件。` })),
 
   // ── 設計迴圈 ──
@@ -703,8 +681,16 @@ function mopNotes(h: Helpers): MopNote[] {
   const g = h.mops(), out: MopNote[] = [];
   for (const moe of h.of("MOE")) {
     const n = g.mopsOf(moe).length;
-    if (n === 1) out.push({ id: moe.id, name: h.name(moe), kind: "oneMop", text: `${h.name(moe)} 只有 1 個性能量度（MOP）追到它；NASA 建議通常兩個以上。` });
+    if (n === 0) out.push({ id: moe.id, name: h.name(moe), kind: "noMop", text: `${h.name(moe)} 還沒有任何性能量度（MOP）追溯到它。` });
+    if (n === 1) out.push({ id: moe.id, name: h.name(moe), kind: "oneMop", text: `${h.name(moe)} 只有 1 個性能量度（MOP）追溯到它；NASA 建議通常兩個以上。` });
   }
+  for (const m of h.a.elements.filter((e) => isMop(e) && !e.shared)) {
+    const host = h.byId.get(m.owner ?? ""), label = `${host ? `${host.name}．` : ""}${m.name}`;
+    if (!host || host.kind !== "PartDefinition" || !STRUCT.has(host.category ?? "")) out.push({ id: m.id, name: label, kind: "untraced", text: `性能量度「${label}」沒有掛在系統、次系統或元件上。` });
+    if (!g.moesOf(m).length) out.push({ id: m.id, name: label, kind: "untraced", text: `性能量度「${label}」還沒有追溯到效能量度（MOE）：用「追溯」連到 MOE，或連到上一層的 MOP。` });
+  }
+  for (const r of h.of("SystemRequirement", "SubsystemRequirement", "ComponentRequirement")) if (r.constrained && !g.measured(r).length)
+    out.push({ id: r.id, name: h.name(r), kind: "unmeasured", text: `${h.name(r)} 有數值條件，但還沒有用「細化」指到它所量的性能量度（MOP）。` });
   for (const r of h.a.elements.filter((e) => e.kind === "RequirementUsage" && !e.shared && e.constrained)) {
     // 指到的 MOP 有哪個沒出現在數值條件裡：那個 MOP 算不出 TPM 的門檻與餘裕
     const unused = g.measured(r).filter((m) => !termFor(r.cond, m.name));

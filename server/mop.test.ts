@@ -106,54 +106,49 @@ test("鏈：MOE ← MOP（直接或經過上一層 MOP）← 需求；判定自�
   assert.ok(m.tpms.find((x) => x.el.name === "dryMass")!.thr.startsWith("≤ 20 kg（REQ-SYS-801"));
 });
 
-test("框架檢查：每個 MOE 至少一個 MOP、MOP 追到 MOE、有數值的需求指到 MOP；只有一個 MOP、條件沒用到、舊格式只提醒", async () => {
+test("提醒（Mars 2026-12-10：全部只提醒、不擋）：MOE 沒有或只有一個 MOP、MOP 沒追溯到 MOE、有數值的需求沒指到 MOP、條件沒用到、舊格式", async () => {
   const a = await one(NEW);
   const ev = fwOf(a);
-  const step = (layer: string, id: string) => { const l = ev.layers.find((x) => x.id === layer)!; return [...l.before, ...l.after].find((s) => s.id === id)!; };
-  assert.equal(step("system", "systemMops").done, true, JSON.stringify(step("system", "systemMops").issues));
-  assert.equal(step("system", "systemReqMops").done, false, "合成航程有數值，但沒有指到 MOP");
-  assert.match(step("system", "systemReqMops").issues[0].text, /REQ-SYS-802/);
-  assert.equal(step("subsystem", "subsystemMops").done, true);
-  assert.equal(step("subsystem", "subsystemReqMops").done, true);
-  const mdr = gateChecks(ev, "mdr", (id) => id).map((c) => c.id);
-  assert.ok(mdr.includes("mdr.fw.system.systemMops") && mdr.includes("mdr.fw.system.systemReqMops"), "系統層的兩項接 MDR");
-  const pdr = gateChecks(ev, "pdr", (id) => id).map((c) => c.id);
-  for (const s of ["subsystemMops", "subsystemReqMops", "componentMops", "componentReqMops"]) assert.ok(pdr.includes(`pdr.fw.subsystem.${s}`), `${s} 接 PDR`);
-  assert.deepEqual(ev.mopNotes, [], "三個 MOP、條件都有用到、沒有舊格式：沒有提醒");
+  assert.deepEqual(ev.mopNotes.map((n) => [n.kind, n.name]), [["unmeasured", "REQ-SYS-802 合成航程"]], "只有合成航程有數值卻沒指到 MOP");
+  // 不在任何層的步驟裡，也不出現在節點的框架檢查
+  const all = ev.layers.flatMap((l) => [...l.steps, ...l.before, ...l.after].map((x) => x.check ?? ""));
+  assert.ok(!all.some((c) => /mop/i.test(c)), "沒有 MOP 的檢查步驟");
+  for (const gid of ["mdr", "pdr"]) assert.ok(!gateChecks(ev, gid, (id) => id).some((c) => /Mop/.test(c.id)), `${gid} 沒有 MOP 檢查`);
 
-  // 沒有 MOP 的 MOE（擋）、只有一個 MOP（提醒）、沒追到 MOE 的 MOP（擋）、條件沒用到 MOP（提醒）
   const b = await one(`
     package NGOs { requirement <'MOE-811'> '甲' : MOE; requirement <'MOE-812'> '乙' : MOE; }
     package Structure { part def '機' :> System { #mop attribute x : LengthValue; #mop attribute y : LengthValue; } }
-    #refinement dependency from Structure::'機'::x to NGOs::'甲';
+    #trace dependency from Structure::'機'::x to NGOs::'甲';
     requirement <'REQ-SYS-811'> '甲需求' : SystemRequirement { subject s : Structure::'機'; require constraint { s.y <= 1 [m] } }
     #refinement dependency from '甲需求' to Structure::'機'::x;
     package Old { requirement <'MOP-811'> '舊的' : MOP; }`);
-  const eb = fwOf(b), sm = eb.layers.find((l) => l.id === "system")!.before.find((s) => s.id === "systemMops")!;
-  assert.equal(sm.done, false);
-  const txt = sm.issues.map((i) => i.text).join("\n");
-  assert.match(txt, /MOE-812 乙 還沒有任何性能量度/); assert.match(txt, /「機．y」還沒有追到效能量度/); assert.doesNotMatch(txt, /機．x/);
-  assert.deepEqual(eb.mopNotes.map((n) => n.kind).sort(), ["condition", "legacyMop", "oneMop"]);
-  // 新的檢查不影響設計迴圈的進度與卡點：拿掉這些步驟前後一樣
-  const f = loadFramework(), slim = JSON.parse(JSON.stringify(f));
-  for (const l of slim.layers) for (const k of ["before", "after"]) if (l[k]) l[k] = l[k].filter((s: { done?: { check: string } }) => !/^(mopsTraceToMoe|reqMeasuresMop)/.test(s.done?.check ?? ""));
-  const ctx = { a: b, settings: defaultSettings(f), docs: 1, approval: { ok: true, detail: "", source: "branches" as const } };
-  const x = evaluateFramework(f, ctx), y = evaluateFramework(slim, ctx);
-  assert.deepEqual(x.layers.map((l) => [l.id, l.passed, l.objects.map((o) => o.current)]), y.layers.map((l) => [l.id, l.passed, l.objects.map((o) => o.current)]));
-  assert.deepEqual(x.holdPoints, y.holdPoints);
+  const eb = fwOf(b), txt = eb.mopNotes.map((n) => n.text).join("\n");
+  assert.deepEqual([...new Set(eb.mopNotes.map((n) => n.kind))].sort(), ["condition", "legacyMop", "noMop", "oneMop", "untraced"]);
+  assert.match(txt, /MOE-812 乙 還沒有任何性能量度/); assert.match(txt, /「機．y」還沒有追溯到效能量度/); assert.doesNotMatch(txt, /「機．x」還沒有追溯/);
+  // 提醒不影響設計迴圈的進度與卡點：沒有 MOP 的同一個模型，進度與卡點一樣
+  const c = await one(`package NGOs { requirement <'MOE-811'> '甲' : MOE; requirement <'MOE-812'> '乙' : MOE; }
+    package Structure { part def '機' :> System; }
+    requirement <'REQ-SYS-811'> '甲需求' : SystemRequirement;
+    package Old { requirement <'MOP-811'> '舊的' : MOP; }`);
+  const ec = fwOf(c);
+  assert.deepEqual(eb.layers.map((l) => [l.id, l.passed, l.steps.map((x) => x.state), l.before.map((x) => x.state)]), ec.layers.map((l) => [l.id, l.passed, l.steps.map((x) => x.state), l.before.map((x) => x.state)]));
+  assert.deepEqual(eb.holdPoints, ec.holdPoints);
 });
 
-test("節點檢查：TPM 舊格式照樣算（不退步）；系統需求細化 MOP 不算來源", async () => {
+test("節點檢查：TPM 舊格式照樣算（不退步）；系統需求的來源只接受任務需求、MOE、目的", async () => {
   const old = await one(`package S { part def '機' :> System { #tpm attribute m : MassValue; } }`);
   const tpm = (a: typeof old) => evaluateGates(a, ["pdr"], {}).find((g) => g.id === "pdr")!.checks.find((c) => c.id === "pdr.tpm")!;
   assert.equal(tpm(old).pass, true); assert.match(tpm(old).detail, /1 項是舊格式/);
   const a = await one(NEW);
   assert.equal(tpm(a).pass, true); assert.match(tpm(a).detail, /都是 MOP/);
   const src = (x: typeof a) => evaluateGates(x, ["mdr"], {}).find((g) => g.id === "mdr")!.checks.find((c) => c.id === "mdr.sys-req-derive")!;
-  // 合成乾重衍生自 MOE（算來源）；合成航程什麼都沒有；只細化 MOP 的不算來源
+  // 收緊（Mars 2026-12-10）：只有任務需求、MOE、目的算來源。合成乾重衍生自 MOE（算）；合成航程什麼都沒有；只細化 MOP、或只追溯到目標的不算
   const only = await one(`package S { part def '機' :> System { #mop attribute x : LengthValue; } } requirement <'REQ-SYS-821'> '只量' : SystemRequirement;
     #refinement dependency from '只量' to S::'機'::x;`);
   assert.equal(src(only).pass, false, "只細化 MOP，沒有上層來源");
+  const goal = await one(`package N { requirement <'GOAL-821'> '目標' : Goal; } requirement <'REQ-SYS-822'> '從目標來' : SystemRequirement;
+    #derivation connection { end #derive ::> '從目標來'; end #original ::> N::'目標'; }`);
+  assert.equal(src(goal).pass, false, "衍生自目標不算（只接受任務需求、MOE、目的）");
   assert.deepEqual(src(a).missing.map((m) => m.name), ["REQ-SYS-802 合成航程"]);
 });
 
@@ -248,6 +243,47 @@ test("轉換預覽與套用（不經伺服器）：逐條對照、待指定、�
   assert.equal(fwOf(b).mopNotes.filter((n) => n.kind === "legacyMop")[0].text.startsWith("有 1 個"), true);
 });
 
+test("轉換：舊 MOP 自己的門檻沒有需求量它，會新增一條需求接住門檻（Mars 2026-12-10），滿足與驗證跟著過去", async () => {
+  const texts = new Map([["model.sysml", `${HEAD}
+    package NGOs { requirement <'MOE-001'> '合成成功' : MOE; }
+    package Structure {
+        part def '合成機' :> System { attribute range : LengthValue; }
+        part craft : '合成機' { :>> range = 900 [m]; }
+    }
+    package Requirements {
+        requirement <'REQ-SYS-001'> '合成既有' : SystemRequirement;
+        requirement <'MOP-009'> '航程應大於 800 m' : MOP {
+            doc /* 合成航程。 */
+            subject s : Structure::'合成機';
+            require constraint { s.range >= 800 [m] }
+        }
+        satisfy '航程應大於 800 m' by Structure::craft;
+        #trace dependency from '航程應大於 800 m' to NGOs::'合成成功';
+    }
+    package Verification {
+        verification <'VER-009'> '合成量測' : VerificationEvent { objective { verify Requirements::'航程應大於 800 m'; } }
+    }
+}
+`]]);
+  const a = await run(texts);
+  assert.ok(a.ok, JSON.stringify(a.diagnostics.slice(0, 2)));
+  const [it] = planConversion(a, texts);
+  assert.equal(it.newReq?.shortName, "REQ-SYS-002", "接在現有最大號後面");
+  assert.equal(it.newReq?.category, "SystemRequirement");
+  assert.equal(it.newReq?.expr, "s.range >= 800 [m]");
+  assert.match(it.notes.join("\n"), /會新增需求 REQ-SYS-002/);
+  const r = await applyConversion(texts, run, {}, [it.key]);
+  const b = await run(new Map([...texts, ...r.texts]));
+  assert.ok(b.ok, JSON.stringify(b.diagnostics.slice(0, 2)));
+  const g = mopGraph(b.elements, b.relations), req = b.elements.find((e) => e.shortName === "REQ-SYS-002")!, m = b.elements.find((e) => e.name === "range")!;
+  assert.equal(req.name, "航程應大於 800 m");
+  assert.deepEqual(g.reqsOf(m).map((x) => x.shortName), ["REQ-SYS-002"], "新需求細化這個 MOP");
+  assert.deepEqual(g.moesOf(m).map((x) => x.shortName), ["MOE-001"]);
+  assert.equal(verdictLookup(b.satisfaction)(req), "holds", "原本的滿足者滿足新需求，判得出 PASS");
+  assert.ok(b.relations.some((x) => x.kind === "verify" && x.to === req.id), "驗證事件改驗證新需求");
+  assert.ok(b.relations.some((x) => x.kind === "trace" && x.from === m.id), "MOP 往上用追溯");
+});
+
 // ───────── 經過伺服器：新增 MOP、標 TPM、轉換預覽與套用、復原 ─────────
 const PORT = 19027, PUB = 19028;
 const I = `http://127.0.0.1:${PORT}`, B = `${I}/api/projects/mop1`;
@@ -298,7 +334,7 @@ test("API：新增 MOP（拒絕寫「應」與門檻）、往上連到 MOE、標
   assert.equal(r.status, 200, JSON.stringify(r.data).slice(0, 300));
   const m = r.data.analysis.elements.find((e: any) => e.id === r.data.selected);
   assert.equal(m.category, "MOP"); assert.equal(m.name, "航程");
-  assert.ok(r.data.analysis.relations.some((x: any) => x.kind === "refine" && x.from === m.id && x.to === moe));
+  assert.ok(r.data.analysis.relations.some((x: any) => x.kind === "trace" && x.from === m.id && x.to === moe));
   const t = await call(`${B}/mops/tpm`, "POST", { id: m.id, on: true });
   assert.equal(t.status, 200); assert.ok(t.data.analysis.elements.find((e: any) => e.id === t.data.selected).tags.includes("TPM"));
   const req = t.data.analysis.elements.find((e: any) => e.shortName === "REQ-SYS-001").id;

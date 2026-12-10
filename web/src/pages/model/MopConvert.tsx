@@ -12,6 +12,7 @@ interface Item {
   up: Ref[]; upWhy: string; reqs: Ref[]; verifyMoves: { event: Ref; to: Ref[] }[]; keep: { kind: string; other: Ref; out: boolean }[]; drops: string[];
   values: { gate: string | null; value: string; text: string }[]; tpm: boolean; scores: { variant: Ref; from: string; to: string }[];
   notes: string[]; status: "ready" | "pending"; pending: string[];
+  newReq: { shortName: string; name: string; category: string; expr: string; satisfiers: Ref[] } | null;
 }
 interface Preview {
   items: Item[]; only: string[];
@@ -65,7 +66,7 @@ export function MopConvert({ view, readOnly, onChanged, onClose }: { view: View;
         <span className="grow" />
         <button className="tbtn" onClick={onClose}>回到清單</button>
       </div>
-      <p className="caption">MOP 是可以量的特性，不是需求：名稱去掉「應」與門檻、掛到所屬結構；原本衍生自的需求改成「細化」這個 MOP，MOP 再往上細化到 MOE。
+      <p className="caption">MOP 是可以量的特性，不是需求：名稱去掉「應」與門檻、掛到所屬結構；原本衍生自的需求改成「細化」這個 MOP，MOP 再往上追溯到 MOE。
         先看下面逐條的新舊對照，判斷不出來的「待指定」請選好，勾選要轉的項目後按「套用」。套用是一次提交，可以復原；不會自動轉換。</p>
       {err && <p className="msg" role="alert"><span className="tag danger">ERR</span><span>{err}</span></p>}
       {done && <p className="msg" role="status"><span className="tag done">完成</span><span>{done}</span></p>}
@@ -87,7 +88,8 @@ export function MopConvert({ view, readOnly, onChanged, onClose }: { view: View;
                   </td>
                   <td>
                     <div><b>{it.owner ? `${it.owner.label}．` : "（所屬待指定）．"}{it.newName}</b> <span className="tag">#mop{it.tpm ? " #tpm" : ""}</span>{it.type && <span className="caption"> {TYPE_ZH[it.type] ?? it.type}</span>}{it.reuse && <span className="caption">（沿用既有屬性）</span>}</div>
-                    <div className="caption">往上細化到：{it.up.length ? it.up.map((u) => u.label).join("、") : "—"}（{it.upWhy}）</div>
+                    <div className="caption">往上追溯到：{it.up.length ? it.up.map((u) => u.label).join("、") : "—"}（{it.upWhy}）</div>
+                    {it.newReq && <div className="caption" data-newreq><b>新增需求</b> {it.newReq.shortName} {it.newReq.name}：{it.newReq.expr}{it.newReq.satisfiers.length ? `（由 ${it.newReq.satisfiers.map((x) => x.label).join("、")} 滿足）` : ""}</div>}
                     {it.reqs.length > 0 && <div className="caption">量它的需求（改成需求細化 MOP）：{it.reqs.map((r) => r.label).join("、")}</div>}
                     {it.verifyMoves.map((v) => <div key={v.event.id} className="caption">驗證：{v.event.label} 改成驗證 {v.to.length ? v.to.map((r) => r.label).join("、") : "（沒有需求，這條驗證會拿掉）"}</div>)}
                     {it.keep.map((k, i) => <div key={i} className="caption">保留：{k.out ? "→" : "←"} {k.kind} {k.other.label}</div>)}

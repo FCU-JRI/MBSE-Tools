@@ -54,7 +54,7 @@ export const CATEGORIES: Category[] = [
   { id: "ComponentRequirement", zh: "元件層需求", en: "Component Requirement", pillar: "requirements", prefix: "REQ-CMP", pkg: "Requirements", keyword: "requirement",
     help: "再往下分配到單一元件的需求。", example: "燃燒室應承受 6 MPa 的最大工作壓力。" },
   { id: "MOP", zh: "性能量度", en: "Measure of Performance", pillar: "parametrics", prefix: "MOP", pkg: "Structure", keyword: "attribute", special: true,
-    help: "從工程角度描述、可以量的性能特性，掛在所屬的系統、次系統或元件上。不寫「應」、不寫門檻；門檻寫在需求裡。每一層的設計迴圈都會產出 MOP，每個 MOP 都要往上追到效能量度（MOE），可以直接追，也可以經過上一層的 MOP。重點項目標成 TPM，在各審查節點記錄目前值。",
+    help: "從工程角度描述、可以量的性能特性，掛在所屬的系統、次系統或元件上。不寫「應」、不寫門檻；門檻寫在需求裡。每一層的設計迴圈都會產出 MOP，每個 MOP 都要用「追溯」往上連到效能量度（MOE），可以直接連，也可以經過上一層的 MOP。重點項目標成 TPM，在各審查節點記錄目前值。",
     example: "觸水下降率（m/s）、乾重（kg）" },
   { id: "System", zh: "系統", en: "System", pillar: "structure", prefix: "SYS", pkg: "Structure", keyword: "part def",
     help: "要開發的整體，例如整枚火箭。", example: "火箭" },
@@ -127,7 +127,7 @@ export const CATEGORY = new Map(CATEGORIES.map((c) => [c.id, c]));
 
 export const RELATION_LABELS: Record<string, { zh: string; help: string }> = {
   derive: { zh: "衍生自", help: "這條需求是從哪一條上層需求或目的推導出來的。" },
-  refine: { zh: "細化", help: "把哪一個上層項目說得更具體：效能量度細化目的；性能量度（MOP）細化效能量度或上一層的 MOP；需求細化它所量的 MOP（需求寫的是那個 MOP 的門檻）。" },
+  refine: { zh: "細化", help: "把哪一個上層項目說得更具體：效能量度細化目的；需求細化它所量的 MOP（需求寫的是那個 MOP 的門檻）。" },
   trace: { zh: "追溯到", help: "一般性的關聯。連到利害關係人時，期望會寫成 stakeholder、使用案例會寫成 actor（SysML v2 內建的寫法）。" },
   basis: { zh: "設計依據", help: "這條需求是根據上一層設計迴圈的哪個產出推出來的：介面、尺寸或質量邊界、預算配額、選定方案或設計決策。下一層需求要同時有「衍生自」與「設計依據」。" },
   satisfy: { zh: "滿足", help: "哪個系統或元件負責做到這條需求。" },
