@@ -30,6 +30,8 @@ interface Props<R> {
   rowClass?: (r: R) => string | undefined;
   /** 表格太寬時在自己的區域內左右捲動，不把整頁撐寬 */
   fit?: boolean;
+  /** 表格之下（新增列，TAB-21）；表是空的時也顯示 */
+  footer?: ReactNode;
 }
 
 const csvCell = (s: string) => (/[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s);
@@ -123,6 +125,7 @@ export function DataTable<R>(p: Props<R>) {
           </table>
         </div>
       )}
+      {p.footer}
     </section>
   );
 }

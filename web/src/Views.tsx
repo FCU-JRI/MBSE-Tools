@@ -9,10 +9,14 @@ import type { Col } from "./pages/tables/DataTable.tsx";
 import { PeerMarks } from "./presence.tsx";
 import { verdictLookup } from "./verdict.ts";
 import { VerdictTag } from "./VerdictTag.tsx";
+import { AddRow, AnyRelCell, canWrite } from "./pages/tables/TableEdit.tsx";
+import type { Writer } from "./pages/tables/TableEdit.tsx";
 
 
-export function TableView({ view, meta, catId, selectedId, onSelect }: { view: View; meta: Meta; catId: string; selectedId: string | null; onSelect: (id: string) => void }) {
+export function TableView({ view, meta, catId, selectedId, onSelect, onChanged, readOnly }: { view: View; meta: Meta; catId: string; selectedId: string | null; onSelect: (id: string) => void; onChanged?: (v: View) => void; readOnly?: boolean }) {
   const cat = meta.categories.find((c) => c.id === catId) ?? meta.categories[0];
+  // 沒有 onChanged 時只能看（TAB-21 之前的呼叫方式）
+  const w: Writer = { view, meta, readOnly: readOnly || !onChanged, onChanged: onChanged ?? (() => {}), onSelect };
   const els = view.analysis.elements;
   const byId = new Map(els.map((e) => [e.id, e]));
   const rows = listOf(els, cat.id);
@@ -30,9 +34,12 @@ export function TableView({ view, meta, catId, selectedId, onSelect }: { view: V
         {fields(e).map((f) => <div key={f.name}><span className="faint">{f.zh}　</span>{e.attrs[f.name]}</div>)}
         {e.attrs.kind && <div><span className="faint">方法　</span>{methodZh(e.attrs.kind)}</div>}
       </> },
-    { key: "rel", title: "關係", text: (e) => rel(e).map((r) => `${r.zh} ${label(r.o as Element)}`).join("；"), render: (e) => <>{rel(e).map((r, i) => <div key={i}><span className="faint">{r.zh}　</span>{label(r.o as Element)}</div>)}</> },
+    { key: "rel", title: "關係", text: (e) => rel(e).map((r) => `${r.zh} ${label(r.o as Element)}`).join("；"), render: (e) => <AnyRelCell w={w} row={e} /> },
   ];
-  return <DataTable name={cat.zh} title={cat.zh} hint={cat.help} book={{ id: view.project.id, ok: view.analysis.ok }} rows={rows} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)} empty={`還沒有${cat.zh}。到「模型」頁新增第一個。`} />;
+  const addable = !cat.special;
+  return <DataTable name={cat.zh} title={cat.zh} hint={cat.help} book={{ id: view.project.id, ok: view.analysis.ok }} rows={rows} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)}
+    empty={addable && canWrite(w) ? `還沒有${cat.zh}。用下面的「＋ 新增${cat.zh}」新增第一個。` : `還沒有${cat.zh}。到「模型」頁新增第一個。`}
+    footer={addable ? <AddRow w={w} cats={[cat.id]} /> : undefined} />;
 }
 
 export function TraceView({ view, selectedId, onSelect }: { view: View; selectedId: string | null; onSelect: (id: string) => void }) {

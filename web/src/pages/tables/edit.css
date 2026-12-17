@@ -1,0 +1,42 @@
+/* 表格頁的新增（TAB-20、TAB-21）：關係格的 ＋ 與 ✕、浮動小視窗、表格最下面的新增列 */
+.relcell { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 7rem; }
+.relcell-item { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: var(--space-2); }
+.relcell-x { border: 0; background: none; padding: 0 2px; font: inherit; font-size: 11px; line-height: 16px; color: var(--ink-faint); cursor: pointer; visibility: hidden; }
+tr:hover .relcell-x, .relcell-x:focus-visible, .relcell-x.sure { visibility: visible; }
+.relcell-x:hover { color: var(--danger); }
+.relcell-x.sure { color: var(--on-danger); background: var(--danger); padding: 0 var(--space-1); font-weight: 700; }
+.relcell-add { height: 20px; min-width: 24px; padding: 0 var(--space-1); border: var(--stroke-hair) dashed var(--line-strong); background: none; color: var(--ink-muted); font: inherit; font-size: 13px; line-height: 18px; cursor: pointer; }
+.relcell-add:hover, .relcell-add[aria-expanded="true"] { color: var(--ink); border-style: solid; border-color: var(--ink); }
+.relcell-add:disabled { color: var(--ink-faint); cursor: progress; }
+.relcell-note { max-width: 16rem; white-space: normal; margin-top: 2px; }
+/* 沒有觸控游標的裝置（平板）一律顯示 ✕ */
+@media (hover: none) { .relcell-x { visibility: visible; } }
+
+.relpop { position: fixed; z-index: 40; width: min(22rem, calc(100vw - 16px)); max-height: min(28rem, calc(100vh - 16px)); overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2);
+  padding: var(--space-3); background: var(--bg); border: var(--stroke-hair) solid var(--line-strong); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.relpop-head { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+.relpop-head .caption { color: var(--ink-muted); }
+.relpop-new { padding-left: var(--space-2); }
+.relpop-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.relpop-list button { display: flex; align-items: baseline; gap: var(--space-2); width: 100%; border: 0; background: none; color: var(--ink); text-align: left; padding: 6px var(--space-2); font-family: var(--font-sans); font-size: 13px; cursor: pointer; }
+.relpop-list button:hover:not(:disabled), .relpop-list button:focus-visible { background: var(--surface-2); }
+.relpop-list button:disabled { color: var(--ink-faint); cursor: progress; }
+.relpop-list .tid { flex: none; color: var(--ink-muted); font-size: 12px; }
+.relpop-list .tid:empty { display: none; }
+/* 有編號的清單才留一欄對齊編號 */
+.relpop-list[data-ids] .tid { display: inline; min-width: 5.5rem; }
+.relpop-list .tn { flex: 1; min-width: 0; }
+.relpop-list .caption { flex: none; }
+.relpop-form .field { margin-bottom: var(--space-2); }
+.relpop-form textarea.input { height: auto; min-height: 48px; resize: vertical; }
+.relpop-say { margin-bottom: var(--space-2); }
+
+.addrow { margin-top: var(--space-3); padding-left: var(--space-2); }
+.addrow.open { padding: var(--space-3) var(--space-4); border: var(--stroke-hair) dashed var(--line-strong); }
+.addrow-fields { display: flex; flex-wrap: wrap; align-items: flex-end; column-gap: var(--space-6); }
+.addrow-fields .field { margin-bottom: var(--space-2); }
+.addrow-cat { width: 9rem; }
+.addrow-name { width: 14rem; }
+.addrow-doc { flex: 1; min-width: 16rem; }
+.addrow-attr { width: 8rem; }
+.addrow .tbtn-row .caption { color: var(--ink-faint); }

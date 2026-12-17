@@ -31,7 +31,7 @@ export function TablesPage(p: PageProps) {
   const setTable = (t: TableGroup) => p.setSpot({ table: t });
   const selectedId = p.sel?.type === "element" ? p.sel.id : null;
   const onSelect = (eid: string) => p.setSel({ type: "element", id: eid });
-  const tp = { view, meta, user: p.user, selectedId, onSelect, onChanged: p.setView };
+  const tp = { view, meta, user: p.user, selectedId, onSelect, onChanged: p.setView, readOnly: p.readOnly };
   const catId = table.startsWith("cat:") ? table.slice(4) : null;
   const els = view.analysis.elements;
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -84,7 +84,7 @@ export function TablesPage(p: PageProps) {
         {table === "formula" && <Formulas view={view} selectedId={selectedId} onSelect={onSelect} />}
         {table === "conflicts" && <Conflicts {...tp} />}
         {table === "docs" && <Docs {...tp} />}
-        {catId && <TableView view={view} meta={meta} catId={catId} selectedId={selectedId} onSelect={onSelect} />}
+        {catId && <TableView view={view} meta={meta} catId={catId} selectedId={selectedId} onSelect={onSelect} onChanged={p.setView} readOnly={p.readOnly} />}
       </div>
     </Columns>
   );

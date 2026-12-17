@@ -11,6 +11,8 @@ import { LAYERS, layerOf } from "./pages/tables/layers.ts";
 import { VERDICT_TEXT, verdictLookup } from "./verdict.ts";
 import { VerdictTag } from "./VerdictTag.tsx";
 import { fwOf } from "./Process.tsx";
+import { AddRow, RelCell } from "./pages/tables/TableEdit.tsx";
+import type { RelSpec, Writer } from "./pages/tables/TableEdit.tsx";
 
 const bookOf = (v: View) => ({ id: v.project.id, ok: v.analysis.ok });
 
@@ -19,7 +21,7 @@ const REQ = ["MissionRequirement", "SystemRequirement", "SubsystemRequirement", 
 const when = (s: string) => new Date(s).toLocaleDateString("zh-TW");
 
 /** 表格頁與專案管理頁共用的參數。 */
-export interface Props { view: View; meta: Meta; user: Me; selectedId: string | null; onSelect: (id: string) => void; onChanged: (v: View) => void }
+export interface Props { view: View; meta: Meta; user: Me; selectedId: string | null; onSelect: (id: string) => void; onChanged: (v: View) => void; readOnly?: boolean }
 
 // 原「產出物」頁的各份文件：需求矩陣、FMEA、推導鏈、來源文件放在表格頁；里程碑路徑放在專案管理頁。
 
@@ -30,7 +32,21 @@ function SourceCell({ e, docs }: { e: Element; docs: Doc[] }) {
   return d?.url ? <a href={d.url} target="_blank" rel="noreferrer noopener" title={d.title} onClick={(ev) => ev.stopPropagation()}>{text}</a> : <span title={d?.title}>{text}</span>;
 }
 
-export function ReqMatrix({ view, meta, selectedId, onSelect }: Props) {
+/** 需求矩陣的關係格（TAB-20）：上層只列比這一層高的，新增時建立緊鄰的上一層；滿足者依需求層級建議結構 */
+const UP_PICK: Record<string, string[]> = {
+  MissionRequirement: ["Objective", "MOE", "Goal", "Need", "Expectation"],
+  SystemRequirement: ["MissionRequirement", "Objective", "MOE", "Goal", "Need"],
+  SubsystemRequirement: ["SystemRequirement", "MissionRequirement"],
+  ComponentRequirement: ["SubsystemRequirement", "SystemRequirement"],
+};
+const UP_MAKE: Record<string, string[]> = { MissionRequirement: ["Objective", "MOE"], SystemRequirement: ["MissionRequirement", "Objective"], SubsystemRequirement: ["SystemRequirement"], ComponentRequirement: ["SubsystemRequirement"] };
+const SAT_MAKE: Record<string, string[]> = { MissionRequirement: ["System"], SystemRequirement: ["System", "Subsystem"], SubsystemRequirement: ["Subsystem", "Component"], ComponentRequirement: ["Component"] };
+const upSpec = (e: Element): RelSpec => ({ zh: "上層", side: "from", show: ["derive", "refine", "trace"], link: ["derive", "trace"], pick: UP_PICK[e.category ?? ""] ?? [], make: UP_MAKE[e.category ?? ""] ?? [] });
+const satSpec = (e: Element): RelSpec => ({ zh: "滿足者", side: "to", show: ["satisfy"], link: ["satisfy"], pick: ["System", "Subsystem", "Component"], make: SAT_MAKE[e.category ?? ""] ?? [] });
+const VER_SPEC: RelSpec = { zh: "驗證", side: "to", show: ["verify"], link: ["verify"], pick: ["VerificationEvent"], make: ["VerificationEvent"] };
+
+export function ReqMatrix({ view, meta, selectedId, onSelect, onChanged, readOnly }: Props) {
+  const w: Writer = { view, meta, readOnly, onChanged, onSelect };
   const a = view.analysis;
   const byId = new Map(a.elements.map((e) => [e.id, e]));
   const verdict = verdictLookup(a.satisfaction);
@@ -41,7 +57,6 @@ export function ReqMatrix({ view, meta, selectedId, onSelect }: Props) {
   const noSat = (e: Element) => ins(e, "satisfy").length === 0;
   const noVer = (e: Element) => ins(e, "verify").length === 0;
   const miss = <span className="tag danger">MISS</span>;
-  const list = (xs: Element[]) => (xs.length ? xs.map((x) => <div key={x.id}>{label(x)}</div>) : miss);
   const names = (xs: Element[]) => (xs.length ? xs.map(label).join("、") : "MISS");
   const cols: Col<Element>[] = [
     { key: "id", title: "編號", text: (e) => e.shortName ?? "", cls: "id" },
@@ -49,20 +64,20 @@ export function ReqMatrix({ view, meta, selectedId, onSelect }: Props) {
     { key: "name", title: "需求", text: (e) => e.name, render: (e) => <><div>{e.name}</div><div className="caption">{e.doc}</div></> },
     { key: "doc", title: "內容", text: (e) => e.doc, hidden: true },
     { key: "source", title: "出處", text: (e) => (e.attrs.sourceDoc ? `${e.attrs.sourceDoc}${e.attrs.sourceRef ? ` §${e.attrs.sourceRef}` : ""}` : ""), render: (e) => <SourceCell e={e} docs={view.docs} />, cls: "id" },
-    { key: "up", title: "上層", text: (e) => (noUp(e) ? "MISS" : outs(e, "derive", "refine", "trace").map(label).join("、") || "見出處"), render: (e) => (outs(e, "derive", "refine", "trace").length ? outs(e, "derive", "refine", "trace").map((x) => <div key={x.id}>{label(x)}</div>) : e.attrs.sourceDoc ? <span className="faint">見出處</span> : miss) },
-    { key: "sat", title: "滿足者", text: (e) => names(ins(e, "satisfy")), render: (e) => list(ins(e, "satisfy")) },
-    { key: "ver", title: "驗證", text: (e) => (noVer(e) ? "MISS" : ins(e, "verify").map((x) => `${label(x)}${x.attrs.kind ? `　${methodZh(x.attrs.kind)}` : ""}`).join("、")), render: (e) => (ins(e, "verify").length ? ins(e, "verify").map((x) => <div key={x.id}>{label(x)}{x.attrs.kind && <span className="faint">　{methodZh(x.attrs.kind)}</span>}</div>) : miss) },
+    { key: "up", title: "上層", text: (e) => (noUp(e) ? "MISS" : outs(e, "derive", "refine", "trace").map(label).join("、") || "見出處"), render: (e) => <RelCell w={w} row={e} spec={upSpec(e)} empty={e.attrs.sourceDoc ? <span className="faint">見出處</span> : miss} /> },
+    { key: "sat", title: "滿足者", text: (e) => names(ins(e, "satisfy")), render: (e) => <RelCell w={w} row={e} spec={satSpec(e)} empty={miss} /> },
+    { key: "ver", title: "驗證", text: (e) => (noVer(e) ? "MISS" : ins(e, "verify").map((x) => `${label(x)}${x.attrs.kind ? `　${methodZh(x.attrs.kind)}` : ""}`).join("、")), render: (e) => <RelCell w={w} row={e} spec={VER_SPEC} empty={miss} extra={(x) => x.attrs.kind ? <span className="faint">{methodZh(x.attrs.kind)}</span> : null} /> },
     { key: "verdict", title: "判定", text: (e) => VERDICT_TEXT[verdict(e)], render: (e) => <VerdictTag v={verdict(e)} /> },
   ];
   return (
-    <DataTable name="需求矩陣" title="需求矩陣" book={bookOf(view)} rows={all} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)}
-      hint="每條需求要有出處或上層、滿足者與驗證。標 MISS 的是還沒補上的；點一列，右側顯示屬性。"
+    <DataTable fit name="需求矩陣" title="需求矩陣" book={bookOf(view)} rows={all} cols={cols} rowId={(e) => e.id} selectedId={selectedId} onSelect={(e) => onSelect(e.id)}
+      hint="每條需求要有出處或上層、滿足者與驗證。標 MISS 的是還沒補上的；點一列，右側顯示屬性。上層、滿足者、驗證格的 ＋ 可以連到現有的項目，或直接新增一個（新增的會帶著這條關係）；滑到關係上按 ✕ 解除。"
       chips={[
         { id: "noVer", label: "缺驗證", test: noVer }, { id: "noSat", label: "缺滿足者", test: noSat }, { id: "noUp", label: "缺上層", test: noUp },
         { id: "fail", label: "FAIL", test: (e) => verdict(e) === "fails" }, { id: "open", label: "未判定", test: (e) => verdict(e) === "undecided" }, { id: "pass", label: "PASS", test: (e) => verdict(e) === "holds" },
       ]}
       filters={[{ id: "level", label: "層級", options: REQ.map((c) => [c, meta.categories.find((x) => x.id === c)?.zh ?? c]), test: (e, v) => e.category === v }]}
-      empty="還沒有需求。到「模型」頁新增。" />
+      empty="還沒有需求。用下面的「＋ 新增需求」，或到「模型」頁新增。" footer={<AddRow w={w} cats={["SystemRequirement", "MissionRequirement", "SubsystemRequirement", "ComponentRequirement"]} zh="需求" />} />
   );
 }
 
