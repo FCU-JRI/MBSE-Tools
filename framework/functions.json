@@ -1882,6 +1882,44 @@
    "note": "F 包：Records.tsx ElementsAll"
   },
   {
+   "id": "TAB-20",
+   "zh": "需求矩陣的關係格：上層、滿足者、驗證可以連到現有的、新增一個帶著關係的、解除",
+   "area": "表格",
+   "where": "表格頁",
+   "api": "/elements（relations、verifies）、/relations、/relations/delete、/verification",
+   "reads": [
+    "model"
+   ],
+   "writes": [
+    "model",
+    "git"
+   ],
+   "status": "ok",
+   "sources": "SPEC F-02（表格直接編輯元素與關係）",
+   "framework": "",
+   "verify": "在 SR 的驗證格新增驗證事件，事件自動驗證該 SR；在滿足者格連上次系統；✕ 解除；連不上的關係整筆不存",
+   "note": "web/src/pages/tables/TableEdit.tsx RelCell。新增元素加關係是同一個提交（POST /elements 的 relations，server/table-add.test.ts）。選單只列 relations.ts 允許的對象；上層只列比這一層高的類別"
+  },
+  {
+   "id": "TAB-21",
+   "zh": "表格的新增列與各類別清單的關係欄",
+   "area": "表格",
+   "where": "表格頁",
+   "api": "/elements、/relations、/relations/delete、/verification",
+   "reads": [
+    "model"
+   ],
+   "writes": [
+    "model",
+    "git"
+   ],
+   "status": "ok",
+   "sources": "SPEC F-02（表格直接編輯元素與關係）",
+   "framework": "",
+   "verify": "需求矩陣與各類別清單最下面可以直接新增（含類別欄位）；新增後右欄打開新元素；類別清單的關係欄先選對象，再從兩個方向連得上的關係選一種",
+   "note": "web/src/pages/tables/TableEdit.tsx AddRow、AnyRelCell。性能量度與介面（special 類別）不在表格新增，仍走右欄；新增回應的卡點警告顯示在新增列"
+  },
+  {
    "id": "ANA-01",
    "zh": "模擬輸入（外形、引擎、發射條件）",
    "area": "分析",

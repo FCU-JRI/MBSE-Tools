@@ -92,6 +92,22 @@ function planRelation(before: An, kind: string, from: Element | undefined, to: E
   return { file, kind, from, to, apply: next };
 }
 
+/** 新增元素時一併建立的關係：other＝另一端（既有元素的 id）；dir＝out 時新元素是起點，in 時新元素是終點。 */
+interface Link { kind: string; other: string; dir: "in" | "out" }
+const LINKABLE = new Set(["derive", "refine", "trace", "basis", "fix", "satisfy", "allocate", "include"]);
+function parseLinks(x: unknown): Link[] {
+  if (x == null) return [];
+  if (!Array.isArray(x)) throw new store.UserError("關係的格式不對。");
+  if (x.length > 8) throw new store.UserError("一次最多連 8 條關係。");
+  return x.map((r) => {
+    const kind = String(r?.kind ?? ""), other = String(r?.other ?? ""), dir = r?.dir === "in" ? "in" : r?.dir === "out" ? "out" : null;
+    if (kind === "verify") throw new store.UserError("驗證關係請用「要驗證的需求」（verifies）指定。");
+    if (!LINKABLE.has(kind)) throw new store.UserError(`新增時不能一併建立「${relZh(kind)}」關係，請新增後在圖上連線。`);
+    if (!other || !dir) throw new store.UserError("關係的格式不對。");
+    return { kind, other, dir };
+  });
+}
+
 /** 說明性標記能不能掛在這個元素上（metamodel.ts 的 META[].for）。 */
 export function metaApplies(spec: MetaSpec, el: Element, a: An): boolean {
   const owner = a.elements.find((x) => x.id === el.owner);
@@ -145,7 +161,34 @@ export function mount(app: Express): void {
     const next = parent
       ? insertInside(content, parent, (indent) => snippetFor(req.body, before.elements, indent))
       : insertInto(content, inFile(before, file), ROOT_PACKAGE, cat.pkg, (indent) => snippetFor(req.body, before.elements, indent));
-    const r = await store.saveFile(id, file, next, author(req), `新增${cat.zh}：${String(req.body.name).trim()}`);
+    const name = String(req.body.name).trim();
+    // 表格頁（TAB-20）：新增時一併連上關係。元素與關係同一次寫入、同一個提交；任何一條連不上就整筆不存，不留下沒連上的元素。
+    const links = parseLinks(req.body.relations);
+    if (links.length) {
+      const changes = new Map([[file, next]]);
+      let a = await store.analyzeProject(id, changes);
+      if (!a.ok) return res.status(422).json({ saved: false, diagnostics: a.diagnostics });
+      const old = new Set(before.elements.map((e) => `${e.kind}|${e.qualifiedName}`));
+      const born = a.elements.find((e) => !old.has(`${e.kind}|${e.qualifiedName}`) && e.name === name && e.category === cat.id);
+      if (!born) throw new store.UserError("新增後找不到新元素，未儲存。");
+      const said: string[] = [];
+      for (const l of links) {
+        const other0 = before.elements.find((e) => e.id === l.other);
+        if (!other0) throw new store.UserError("找不到要連結的元素，未儲存。");
+        const other = a.elements.find((e) => e.qualifiedName === other0.qualifiedName && e.kind === other0.kind);
+        const me = a.elements.find((e) => e.qualifiedName === born.qualifiedName && e.kind === born.kind);
+        const plan = planRelation(a, l.kind, l.dir === "in" ? other : me, l.dir === "in" ? me : other);
+        changes.set(plan.file, plan.apply(changes.get(plan.file) ?? await store.readFile(id, plan.file)));
+        a = await store.analyzeProject(id, changes);
+        if (!a.ok) return res.status(422).json({ saved: false, diagnostics: a.diagnostics });
+        said.push(`${plan.from.name} ${relZh(plan.kind)} ${plan.to.name}`);
+      }
+      const r = await store.saveFiles(id, changes, author(req), `新增${cat.zh}：${name}（${said.join("、")}）`);
+      if (!r.saved) return res.status(422).json({ saved: false, diagnostics: r.analysis.diagnostics });
+      const made = r.analysis.elements.find((e) => e.qualifiedName === born.qualifiedName && e.kind === born.kind);
+      return res.json({ saved: true, selected: made?.id, ...(await view(id)), ...(hold ? { holdWarning: hold } : {}) });
+    }
+    const r = await store.saveFile(id, file, next, author(req), `新增${cat.zh}：${name}`);
     if (!r.saved) return res.status(422).json({ saved: false, diagnostics: r.analysis.diagnostics });
     res.json({ saved: true, ...(await view(id)), ...(hold ? { holdWarning: hold } : {}) });
   }));
